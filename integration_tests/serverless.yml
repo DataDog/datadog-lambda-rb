@@ -72,3 +72,13 @@ functions:
     environment:
       DD_FLUSH_TO_LOG: true
       DD_APPSEC_ENABLED: true
+
+  # zero-code
+  zero-code_ruby:
+    name: integration-tests-rb-${sls:stage}-zero-code_${env:RUNTIME}
+    handler: datadog/lambda/handler.Datadog::Lambda::Handler.handle
+    runtime: ${env:SERVERLESS_RUNTIME}
+    layers:
+      - { Ref: RubyLambdaLayer }
+    environment:
+      DD_LAMBDA_HANDLER: handler.handler

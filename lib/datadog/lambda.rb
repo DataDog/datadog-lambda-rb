@@ -26,12 +26,24 @@ module Datadog
     @patch_http = true
     @metrics_client = Metrics::Client.instance
 
+    # Tells Datadog::Lambda::Handler that wrap is reentrant and configure_apm
+    # is idempotent, so it can wrap handlers that already wrap themselves.
+    REENTRANT = true
+
     # Configures Datadog's APM tracer with lambda specific defaults.
     # Same options can be given as Datadog.configure in tracer
     # See https://github.com/DataDog/dd-trace-rb/blob/master/docs/GettingStarted.md#quickstart-for-ruby-applications
     #
-    # rubocop:disable Metrics/AbcSize
-    def self.configure_apm
+    # Applies the Lambda defaults only on the first call. Later calls only
+    # apply their block, so they don't overwrite earlier configuration.
+    #
+    # rubocop:disable Metrics/AbcSize, Metrics/MethodLength, Metrics/CyclomaticComplexity, Metrics/PerceivedComplexity
+    def self.configure_apm(&block)
+      if @apm_configured
+        Datadog.configure(&block) if block
+        return
+      end
+
       require 'datadog/tracing'
       require 'datadog/tracing/transport/io'
 
@@ -62,15 +74,29 @@ module Datadog
 
         c.appsec.instrument(:aws_lambda)
       end
+      @apm_configured = true
     end
-    # rubocop:enable Metrics/AbcSize
+    # rubocop:enable Metrics/AbcSize, Metrics/MethodLength, Metrics/CyclomaticComplexity, Metrics/PerceivedComplexity
 
     # Wrap the body of a lambda invocation
     # @param event [Object] event sent to lambda
     # @param context [Object] lambda context
     # @param block [Proc] implementation of the handler function.
-    # rubocop:disable Metrics/CyclomaticComplexity
     def self.wrap(event, context, &block)
+      # A nested call, such as from a handler that wraps itself and also runs
+      # under Datadog::Lambda::Handler, only runs the block.
+      return block.call if Thread.current.thread_variable_get(:datadog_lambda_wrapping)
+
+      begin
+        Thread.current.thread_variable_set(:datadog_lambda_wrapping, true)
+        trace_invocation(event, context, &block)
+      ensure
+        Thread.current.thread_variable_set(:datadog_lambda_wrapping, false)
+      end
+    end
+
+    # rubocop:disable Metrics/CyclomaticComplexity
+    def self.trace_invocation(event, context, &block)
       @response = nil
       @listener ||= initialize_listener
       record_enhanced('invocations', context)
@@ -89,6 +115,7 @@ module Datadog
       end
       @response
     end
+    private_class_method :trace_invocation
     # rubocop:enable Metrics/CyclomaticComplexity
 
     # Gets the current tracing context

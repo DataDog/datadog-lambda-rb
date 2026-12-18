@@ -41,6 +41,11 @@ RUN gem uninstall ffi --all --ignore-dependencies --executables --force \
 RUN MAKEFLAGS="-j$(nproc)" \
     gem install ffi --platform ruby --install-dir "/opt/ruby/gems/$runtime" --no-document
 
+# The Ruby runtime adds /opt/ruby/lib to the load path, so the runtime can load
+# the handler without activating any gem.
+RUN mkdir -p /opt/ruby/lib/datadog/lambda && \
+    cp lib/datadog/lambda/handler.rb /opt/ruby/lib/datadog/lambda/
+
 WORKDIR /opt
 # Remove native extension debase-ruby_core_source (25MB) runtimes below Ruby 2.6
 RUN rm -rf ./ruby/gems/$runtime/gems/debase-ruby_core_source*/
