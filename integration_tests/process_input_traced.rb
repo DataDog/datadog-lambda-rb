@@ -5,6 +5,9 @@ require 'datadog/lambda'
 Datadog::Lambda.configure_apm do |c|
 end
 
+# Loading the runtime's AWS SDK after Datadog must not fail
+require 'aws-sdk-s3'
+
 def handle(event:, context:)
   Datadog::Lambda.wrap(event, context) do
     response_payload = {

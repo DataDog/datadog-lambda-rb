@@ -22,7 +22,6 @@ Exceptions to this scripts assumptions about the formatting of LICENSE files:
 querystring contains the whole license
 colors.js doesn't have "Copyright" starting at the beginning of the line (https://github.com/Marak/colors.js/blob/master/LICENSE)
 cycles uses the JSON license (https://github.com/dscape/cycle)
-aws-xray-sdk puts the copyright string in NOTICE.txt instead of in LICENSE
 datadog-lambda-js doesn't put a copyright string in the LICENSE file
 aws-sdk-js uses the same format ^
 base64-js misses the name after the copyright year (github.com/beatgammit/base64-js)

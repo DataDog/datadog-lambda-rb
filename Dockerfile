@@ -41,15 +41,9 @@ RUN gem uninstall ffi --all --ignore-dependencies --executables --force \
 RUN MAKEFLAGS="-j$(nproc)" \
     gem install ffi --platform ruby --install-dir "/opt/ruby/gems/$runtime" --no-document
 
-# Pin multi_json floor
-RUN MAKEFLAGS="-j$(nproc)" \
-    gem install multi_json -v '>= 1.21.2' --install-dir "/opt/ruby/gems/$runtime" --no-document
-
 WORKDIR /opt
 # Remove native extension debase-ruby_core_source (25MB) runtimes below Ruby 2.6
 RUN rm -rf ./ruby/gems/$runtime/gems/debase-ruby_core_source*/
-# Remove aws-sdk related (2MB), included in runtime
-RUN rm -rf ./ruby/gems/$runtime/gems/aws*/
 # Remove binaries not needed in AWS Lambda
 RUN find . -name '*linux-musl*' -prune -exec rm -rf {} +
 
