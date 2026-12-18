@@ -169,7 +169,7 @@ describe 'Datadog::Lambda::Handler' do
 
     after(:context) { FileUtils.rm_rf(@layer) }
 
-    def run_handler(dd_lambda_handler)
+    def run_handler(dd_lambda_handler, env = {})
       script = <<~RUBY
         $LOAD_PATH.unshift(Dir.pwd)
         require 'datadog/lambda/handler'
@@ -178,10 +178,10 @@ describe 'Datadog::Lambda::Handler' do
                     .new('fn', '$LATEST', 'arn:aws:lambda:us-east-1:123456789012:function:fn', 128, 'request')
         puts "RESULT:\#{Datadog::Lambda::Handler.handle(event: {}, context: ctx).to_json}"
       RUBY
-      env = {
+      env = env.merge(
         'DD_LAMBDA_HANDLER' => dd_lambda_handler,
         'GEM_PATH' => [@layer, Bundler.bundle_path.to_s, *Gem.path].uniq.join(File::PATH_SEPARATOR)
-      }
+      )
       out, err, status = Bundler.with_unbundled_env do
         Open3.capture3(env, RbConfig.ruby, '-I', "#{@layer}/lib", '-e', script, chdir: @task_root)
       end
@@ -236,6 +236,18 @@ describe 'Datadog::Lambda::Handler' do
 
       def lock(name, version)
         "GEM\n  remote: https://rubygems.org/\n  specs:\n    #{name} (#{version})\n"
+      end
+
+      it 'keeps AppSec enabled when the handler file runs bundler/setup without Datadog in its Gemfile' do
+        write 'Gemfile', "source 'https://rubygems.org'\n"
+        write 'appsec_fn.rb', <<~RUBY
+          require 'bundler/setup'
+          def handler(event:, context:)
+            Datadog::AppSec.enabled?
+          end
+        RUBY
+
+        expect(run_handler('appsec_fn.handler', 'DD_APPSEC_ENABLED' => 'true').first).to be(true)
       end
 
       it 'loads Datadog first without a lockfile' do

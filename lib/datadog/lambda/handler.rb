@@ -61,10 +61,22 @@ module Datadog
 
         def load_datadog
           require 'datadog/lambda'
+          load_libddwaf
           true
         rescue StandardError, ScriptError => e
           warn "datadog-lambda: running handler without Datadog: #{e.class}: #{e.message}"
           false
+        end
+
+        # AppSec requires libddwaf while configuring, which runs after the
+        # handler file may have hidden gems outside its bundle with
+        # `require 'bundler/setup'`.
+        def load_libddwaf
+          return unless %w[true 1].include?(ENV['DD_APPSEC_ENABLED'].to_s.strip.downcase)
+
+          require 'libddwaf'
+        rescue LoadError
+          # AppSec logs the error and disables itself when it configures.
         end
 
         def configure_datadog
