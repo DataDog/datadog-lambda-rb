@@ -30,15 +30,16 @@ module Datadog
         # Loads Datadog and the handler. A missing or malformed handler, or an
         # error while loading the handler file, raises so the runtime reports
         # an init error.
+        #
+        # Datadog loads before the handler file so its gems are active before
+        # the handler runs `require 'bundler/setup'`, and is configured after
+        # it so integrations can patch the gems the handler loaded.
         def load_handler(handler)
           @file, @class_name, @method_name = parse(handler)
-          if bundle_conflict?
-            require @file
-            @traced = setup_datadog
-          else
-            @traced = setup_datadog
-            require @file
-          end
+          loaded = load_datadog unless bundle_conflict?
+          require @file
+          loaded = load_datadog if loaded.nil?
+          @traced = loaded && configure_datadog
         end
 
         private
@@ -58,8 +59,21 @@ module Datadog
                                'FILENAME.METHOD or FILENAME.CLASS.METHOD'
         end
 
-        def setup_datadog
+        def load_datadog
           require 'datadog/lambda'
+          true
+        rescue StandardError, ScriptError => e
+          warn "datadog-lambda: running handler without Datadog: #{e.class}: #{e.message}"
+          false
+        end
+
+        def configure_datadog
+          unless defined?(Datadog::Lambda::REENTRANT)
+            warn "datadog-lambda: datadog-lambda #{Datadog::Lambda::VERSION::STRING} can't wrap a handler that " \
+                 'may wrap itself, running handler without wrapping it'
+            return false
+          end
+
           Datadog::Lambda.configure_apm
           true
         rescue StandardError, ScriptError => e
@@ -67,10 +81,11 @@ module Datadog
           false
         end
 
-        # Loading Datadog activates its gems. If the function's lockfile pins a
-        # different version of any of them, `require 'bundler/setup'` in the
-        # handler would then raise Gem::LoadError. In that case, load the
-        # handler first so Datadog loads from the bundle, if it is there.
+        # Loading Datadog activates its gems and some default gems. If the
+        # function's lockfile pins a different version of any of them,
+        # `require 'bundler/setup'` in the handler would then raise
+        # Gem::LoadError. In that case, load the handler first so Datadog loads
+        # from the bundle, if it is there.
         def bundle_conflict?
           locked = locked_gems
           return false unless locked.any? && datadog_gems.any? { |name, version| locked[name]&.none?(version) }
@@ -96,9 +111,10 @@ module Datadog
           specs.group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
         end
 
-        # Maps each gem that loading Datadog activates to the version RubyGems
-        # picks.
-        def datadog_gems(deps = %w[datadog-lambda datadog].map { |name| Gem::Dependency.new(name) }, found = {})
+        # Maps each gem that loading Datadog may activate to the version
+        # RubyGems picks. Datadog requires default gems like `ipaddr` and `erb`
+        # without declaring them, so this includes every default gem.
+        def datadog_gems(deps = datadog_dependencies, found = {})
           deps.each do |dep|
             next if found.key?(dep.name)
 
@@ -107,6 +123,11 @@ module Datadog
             datadog_gems(spec.runtime_dependencies, found)
           end
           found
+        end
+
+        def datadog_dependencies
+          names = %w[datadog-lambda datadog] + Gem::Specification.stubs.select(&:default_gem?).map(&:name)
+          names.map { |name| Gem::Dependency.new(name) }
         end
       end
     end

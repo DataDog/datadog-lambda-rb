@@ -86,6 +86,13 @@ describe Datadog::Lambda do
         expect(metrics_client).to have_received(:close).once
       end
 
+      it 'treats a call from a Fiber inside the invocation as nested' do
+        result = Datadog::Lambda.wrap('1', ctx) { Fiber.new { Datadog::Lambda.wrap('1', ctx) { :inner } }.resume }
+
+        expect(result).to eq(:inner)
+        expect(listener).to have_received(:on_start).once
+      end
+
       it 'traces the next invocation after a nested error' do
         expect do
           Datadog::Lambda.wrap('1', ctx) { Datadog::Lambda.wrap('1', ctx) { raise 'boom' } }

@@ -26,6 +26,10 @@ module Datadog
     @patch_http = true
     @metrics_client = Metrics::Client.instance
 
+    # Tells Datadog::Lambda::Handler that wrap is reentrant and configure_apm
+    # is idempotent, so it can wrap handlers that already wrap themselves.
+    REENTRANT = true
+
     # Configures Datadog's APM tracer with lambda specific defaults.
     # Same options can be given as Datadog.configure in tracer
     # See https://github.com/DataDog/dd-trace-rb/blob/master/docs/GettingStarted.md#quickstart-for-ruby-applications
@@ -81,13 +85,13 @@ module Datadog
     def self.wrap(event, context, &block)
       # A nested call, such as from a handler that wraps itself and also runs
       # under Datadog::Lambda::Handler, only runs the block.
-      return block.call if Thread.current[:datadog_lambda_wrapping]
+      return block.call if Thread.current.thread_variable_get(:datadog_lambda_wrapping)
 
       begin
-        Thread.current[:datadog_lambda_wrapping] = true
+        Thread.current.thread_variable_set(:datadog_lambda_wrapping, true)
         trace_invocation(event, context, &block)
       ensure
-        Thread.current[:datadog_lambda_wrapping] = false
+        Thread.current.thread_variable_set(:datadog_lambda_wrapping, false)
       end
     end
 
@@ -217,7 +221,7 @@ module Datadog
     end
 
     def self.initialize_listener
-      handler = ENV['DD_LAMBDA_HANDLER'] || ENV['_HANDLER'] || 'handler'
+      handler = ENV['_HANDLER'].nil? ? 'handler' : ENV['_HANDLER']
       function = ENV['AWS_LAMBDA_FUNCTION_NAME']
       merge_xray_traces = false
       merge_xray_traces_env = ENV['DD_MERGE_DATADOG_XRAY_TRACES']
