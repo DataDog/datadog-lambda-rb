@@ -9,6 +9,9 @@ require_relative './lambdacontextalias'
 
 describe Datadog::Lambda do
   ctx = LambdaContext.new
+
+  # Datadog's trace writer thread reads other variables while examples stub ENV.
+  before { allow(ENV).to receive(:[]).and_call_original }
   let(:layer_tag) { RUBY_VERSION[0, 3].tr('.', '') }
   let(:default_tags) { ["dd_lambda_layer:datadog-ruby#{layer_tag}"] }
 
