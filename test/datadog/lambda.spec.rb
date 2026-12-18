@@ -60,6 +60,42 @@ describe Datadog::Lambda do
       end
     end
 
+    context 'when nested' do
+      let(:listener) do
+        instance_double(Datadog::Trace::Listener, on_start: nil, on_end: nil, response_override: nil)
+      end
+      let(:metrics_client) { Datadog::Lambda.instance_variable_get(:@metrics_client) }
+
+      before do
+        allow(listener).to receive(:with_appsec) { |&block| block.call }
+        Datadog::Lambda.instance_variable_set(:@listener, listener)
+        allow(metrics_client).to receive(:distribution)
+        allow(metrics_client).to receive(:close)
+      end
+
+      after { Datadog::Lambda.instance_variable_set(:@listener, nil) }
+
+      it 'traces and counts the invocation once and returns the inner result' do
+        result = Datadog::Lambda.wrap('1', ctx) { Datadog::Lambda.wrap('1', ctx) { :inner } }
+
+        expect(result).to eq(:inner)
+        expect(listener).to have_received(:on_start).once
+        expect(listener).to have_received(:on_end).once
+        expect(metrics_client).to have_received(:distribution)
+          .with('aws.lambda.enhanced.invocations', 1, any_args).once
+        expect(metrics_client).to have_received(:close).once
+      end
+
+      it 'traces the next invocation after a nested error' do
+        expect do
+          Datadog::Lambda.wrap('1', ctx) { Datadog::Lambda.wrap('1', ctx) { raise 'boom' } }
+        end.to raise_error('boom')
+        Datadog::Lambda.wrap('1', ctx) { :ok }
+
+        expect(listener).to have_received(:on_start).twice
+      end
+    end
+
     context 'with a handler that sends a custom metric' do
       subject(:handler) do
         Datadog::Lambda.wrap(event, context) do
@@ -256,7 +292,26 @@ describe Datadog::Lambda do
     end
   end
 
+  describe '#configure_apm' do
+    before { Datadog::Lambda.instance_variable_set(:@apm_configured, nil) }
+
+    it 'applies later blocks without reapplying the Lambda defaults' do
+      allow(Datadog).to receive(:configure)
+      Datadog::Lambda.configure_apm
+      Datadog::Lambda.configure_apm
+      expect(Datadog).to have_received(:configure).once
+
+      # A double fails on any setting other than the customer's.
+      settings = double('settings')
+      allow(Datadog).to receive(:configure).and_yield(settings)
+      expect(settings).to receive(:service=).with('custom')
+      Datadog::Lambda.configure_apm { |c| c.service = 'custom' }
+    end
+  end
+
   describe '#configure_apm feature flags base URL' do
+    before { Datadog::Lambda.instance_variable_set(:@apm_configured, nil) }
+
     ff_url = 'DD_FEATURE_FLAGS_CONFIGURATION_SOURCE_AGENTLESS_BASE_URL'
     [
       [true, {}, 'http://127.0.0.1:8126'],
