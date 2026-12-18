@@ -1,0 +1,13 @@
+{
+    "message": "hello, dog!",
+    "eventKeys": [
+        "headers",
+        "httpMethod",
+        "path",
+        "pathParameters",
+        "queryStringParameters",
+        "requestContext",
+        "resource",
+        "stageVariables"
+    ]
+}
