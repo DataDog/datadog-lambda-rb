@@ -11,6 +11,18 @@ require_relative '../../lambdacontextversion'
 require_relative '../../lambdacontextalias'
 
 describe Datadog::Trace do
+  around(:each) do |example|
+    env_keys = [
+      Datadog::Trace::DD_TRACE_PROPAGATION_STYLE,
+      Datadog::Trace::DD_TRACE_PROPAGATION_STYLE_EXTRACT
+    ]
+    saved = env_keys.to_h { |k| [k, ENV[k]] }
+    env_keys.each { |k| ENV.delete(k) }
+    example.run
+  ensure
+    saved.each { |k, v| ENV[k] = v }
+  end
+
   context 'read_trace_context_from_event' do
     it 'can read well formed event with headers' do
       event = {
@@ -210,46 +222,61 @@ describe Datadog::Trace do
         source: Datadog::Trace::SOURCE_EVENT
       }
     end
+    let(:expected_xray_context) do
+      {
+        trace_id: '4110911582297405557',
+        parent_id: '797643193680388254',
+        sample_mode: Datadog::Trace::SAMPLE_MODE_USER_KEEP,
+        source: Datadog::Trace::SOURCE_XRAY
+      }
+    end
 
     around(:each) do |example|
-      env_keys = [
-        Datadog::Trace::DD_TRACE_PROPAGATION_STYLE,
-        Datadog::Trace::DD_TRACE_PROPAGATION_STYLE_EXTRACT,
-        Datadog::Trace::XRAY_ENV_VAR
-      ]
-      saved = env_keys.to_h { |k| [k, ENV[k]] }
-      ENV.delete(Datadog::Trace::DD_TRACE_PROPAGATION_STYLE)
-      ENV.delete(Datadog::Trace::DD_TRACE_PROPAGATION_STYLE_EXTRACT)
+      saved_xray = ENV[Datadog::Trace::XRAY_ENV_VAR]
       ENV[Datadog::Trace::XRAY_ENV_VAR] =
         'Root=1-5ce31dc2-ffffffff390ce44db5e03875;Parent=0b11cc4230d3e09e;Sampled=1'
       example.run
     ensure
-      saved.each { |k, v| ENV[k] = v }
+      ENV[Datadog::Trace::XRAY_ENV_VAR] = saved_xray
     end
 
-    it 'disables event and xray extraction when DD_TRACE_PROPAGATION_STYLE_EXTRACT=none' do
+    it 'disables datadog event extraction when DD_TRACE_PROPAGATION_STYLE_EXTRACT=none' do
       ENV[Datadog::Trace::DD_TRACE_PROPAGATION_STYLE_EXTRACT] = 'none'
       expect(UDPSocket).not_to receive(:open)
       expect(Datadog::Trace.read_trace_context_from_event(event)).to be_nil
-      expect(Datadog::Trace.extract_trace_context(event, true)).to be_nil
+      expect(Datadog::Trace.extract_trace_context(event, false)).to be_nil
+      expect(Datadog::Trace.extract_trace_context(event, true)).to eq(expected_xray_context)
     end
 
     it 'handles case-insensitivity, whitespace, and repeated none values' do
       ENV[Datadog::Trace::DD_TRACE_PROPAGATION_STYLE_EXTRACT] = ' NONE , none '
-      expect(Datadog::Trace.extract_trace_context(event, true)).to be_nil
+      expect(Datadog::Trace.read_trace_context_from_event(event)).to be_nil
+      expect(Datadog::Trace.extract_trace_context(event, false)).to be_nil
     end
 
-    it 'disables event and xray extraction when DD_TRACE_PROPAGATION_STYLE=none' do
+    it 'disables datadog event extraction when DD_TRACE_PROPAGATION_STYLE=none' do
       ENV[Datadog::Trace::DD_TRACE_PROPAGATION_STYLE] = 'none'
       expect(UDPSocket).not_to receive(:open)
       expect(Datadog::Trace.read_trace_context_from_event(event)).to be_nil
-      expect(Datadog::Trace.extract_trace_context(event, true)).to be_nil
+      expect(Datadog::Trace.extract_trace_context(event, false)).to be_nil
+      expect(Datadog::Trace.extract_trace_context(event, true)).to eq(expected_xray_context)
     end
 
     it 'falls back to DD_TRACE_PROPAGATION_STYLE when EXTRACT is blank' do
       ENV[Datadog::Trace::DD_TRACE_PROPAGATION_STYLE_EXTRACT] = '  '
       ENV[Datadog::Trace::DD_TRACE_PROPAGATION_STYLE] = 'none'
-      expect(Datadog::Trace.extract_trace_context(event, true)).to be_nil
+      expect(Datadog::Trace.read_trace_context_from_event(event)).to be_nil
+    end
+
+    it 'falls back to default datadog style when EXTRACT is blank and STYLE is unset' do
+      ENV[Datadog::Trace::DD_TRACE_PROPAGATION_STYLE_EXTRACT] = '  '
+      expect(Datadog::Trace.read_trace_context_from_event(event)).to eq(expected_context)
+    end
+
+    it 'falls back to default datadog style when both EXTRACT and STYLE are blank' do
+      ENV[Datadog::Trace::DD_TRACE_PROPAGATION_STYLE_EXTRACT] = '  '
+      ENV[Datadog::Trace::DD_TRACE_PROPAGATION_STYLE] = '  '
+      expect(Datadog::Trace.read_trace_context_from_event(event)).to eq(expected_context)
     end
 
     it 'lets DD_TRACE_PROPAGATION_STYLE_EXTRACT=datadog override DD_TRACE_PROPAGATION_STYLE=none' do
@@ -261,7 +288,7 @@ describe Datadog::Trace do
     it 'lets DD_TRACE_PROPAGATION_STYLE_EXTRACT=none override DD_TRACE_PROPAGATION_STYLE=datadog' do
       ENV[Datadog::Trace::DD_TRACE_PROPAGATION_STYLE] = 'datadog'
       ENV[Datadog::Trace::DD_TRACE_PROPAGATION_STYLE_EXTRACT] = 'none'
-      expect(Datadog::Trace.extract_trace_context(event, true)).to be_nil
+      expect(Datadog::Trace.read_trace_context_from_event(event)).to be_nil
     end
 
     it 'still extracts datadog headers when combined with none' do
@@ -271,17 +298,16 @@ describe Datadog::Trace do
 
     it 'skips datadog event headers when only non-datadog styles are configured' do
       ENV[Datadog::Trace::DD_TRACE_PROPAGATION_STYLE_EXTRACT] = 'tracecontext'
+      expect(UDPSocket).not_to receive(:open)
       expect(Datadog::Trace.read_trace_context_from_event(event)).to be_nil
+      expect(Datadog::Trace.extract_trace_context(event, false)).to be_nil
+      expect(Datadog::Trace.extract_trace_context(event, true)).to eq(expected_xray_context)
     end
 
-    it 'still falls back to xray for non-datadog styles when merge_xray_traces is true' do
-      ENV[Datadog::Trace::DD_TRACE_PROPAGATION_STYLE_EXTRACT] = 'tracecontext'
-      expect(Datadog::Trace.extract_trace_context(event, true)).to eq(
-        trace_id: '4110911582297405557',
-        parent_id: '797643193680388254',
-        sample_mode: Datadog::Trace::SAMPLE_MODE_USER_KEEP,
-        source: Datadog::Trace::SOURCE_XRAY
-      )
+    it 'disables datadog event headers when EXTRACT is comma-only even if STYLE=datadog' do
+      ENV[Datadog::Trace::DD_TRACE_PROPAGATION_STYLE] = 'datadog'
+      ENV[Datadog::Trace::DD_TRACE_PROPAGATION_STYLE_EXTRACT] = ','
+      expect(Datadog::Trace.read_trace_context_from_event(event)).to be_nil
     end
 
     it 'extracts by default when neither env var is set' do
