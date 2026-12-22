@@ -18,6 +18,8 @@ module Datadog
   module Trace
     class << self
       def extract_trace_context(event, merge_xray_traces)
+        return nil if propagation_extract_disabled?
+
         context = read_trace_context_from_event(event)
         unless context.nil?
           begin
@@ -33,6 +35,7 @@ module Datadog
       end
 
       def read_trace_context_from_event(event)
+        return nil unless datadog_extraction_enabled?
         return nil unless headers?(event)
 
         headers = event['headers'].transform_keys(&:downcase)
@@ -62,6 +65,29 @@ module Datadog
           return false unless headers.key?(key) && headers[key].is_a?(String)
         end
         true
+      end
+
+      def propagation_extract_styles
+        styles = parse_propagation_styles(ENV[DD_TRACE_PROPAGATION_STYLE_EXTRACT])
+        return styles unless styles.empty?
+
+        parse_propagation_styles(ENV[DD_TRACE_PROPAGATION_STYLE])
+      end
+
+      def parse_propagation_styles(raw)
+        return [] if raw.nil?
+
+        raw.split(',').map { |style| style.strip.downcase }.reject(&:empty?)
+      end
+
+      def propagation_extract_disabled?
+        styles = propagation_extract_styles
+        !styles.empty? && styles.all?('none')
+      end
+
+      def datadog_extraction_enabled?
+        styles = propagation_extract_styles
+        styles.empty? || styles.include?('datadog')
       end
     end
   end
