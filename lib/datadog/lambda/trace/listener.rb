@@ -54,8 +54,13 @@ module Datadog
           @response_override = override
         end
 
+        active_trace = Datadog::Tracing.active_trace
         Datadog::Utils.send_end_invocation_request(response:, span_id: @trace.id, request_context:)
         @trace&.finish
+        return unless active_trace
+
+        sample_mode = Datadog::Trace.resolve_active_sample_mode(Datadog::Trace.trace_context, trace: active_trace)
+        Datadog::Trace.trace_context[:sample_mode] = sample_mode unless sample_mode.nil?
       end
 
       private

@@ -93,7 +93,10 @@ module Datadog
 
     # Gets the current tracing context
     def self.trace_context
-      Hash[Datadog::Trace.trace_context]
+      context = Hash[Datadog::Trace.trace_context]
+      sample_mode = Datadog::Trace.resolve_active_sample_mode(context, propagate: false)
+      context[:sample_mode] = sample_mode unless sample_mode.nil?
+      context
     end
 
     # Send a custom distribution metric

@@ -34,10 +34,7 @@ module Datadog
         return super(req, body, &block) if internal_request?(req)
 
         begin
-          context = Datadog::Trace.current_trace_context(
-            Datadog::Trace.trace_context
-          )
-
+          context = request_trace_context
           req = add_ctx_to_req(req, context)
         rescue StandardError => e
           trace = e.backtrace.join("\n ")
@@ -49,6 +46,13 @@ module Datadog
       end
 
       private
+
+      def request_trace_context
+        context = Datadog::Trace.current_trace_context(Datadog::Trace.trace_context)
+        sample_mode = Datadog::Trace.resolve_active_sample_mode(context, propagate: true)
+        context[:sample_mode] = sample_mode unless sample_mode.nil?
+        context
+      end
 
       def internal_request?(req)
         return false unless req.respond_to?(:[])

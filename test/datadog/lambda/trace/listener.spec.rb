@@ -166,6 +166,41 @@ RSpec.describe Datadog::Trace::Listener do
         expect(Datadog::Lambda.trace_context[:parent_id]).to eq(span.id.to_s)
       end
 
+      it 'defers sampling on start and refreshes trace_context after on_end finishes the trace' do
+        allow(Datadog::Utils).to receive(:send_start_invocation_request).and_return(nil)
+        allow(Datadog::Utils).to receive(:send_end_invocation_request).and_return(nil)
+        allow(Datadog::Lambda::AppSec).to receive(:on_finish).and_return(nil)
+
+        listener.on_start(event: {}, request_context: ctx, cold_start: false)
+
+        active_trace = Datadog::Tracing.active_trace
+        expect(active_trace.sampling_priority).to be_nil
+        expect(active_trace).not_to receive(:to_digest)
+        expect(Datadog::Lambda.trace_context[:sample_mode]).to be_nil
+
+        listener.on_end(response: { ok: true }, request_context: ctx)
+
+        expect(active_trace.sampling_priority).not_to be_nil
+        expect(Datadog::Lambda.trace_context[:sample_mode]).to eq(active_trace.sampling_priority)
+      end
+
+      it 'exposes live keep! decision without calling to_digest and keeps it after on_end' do
+        allow(Datadog::Utils).to receive(:send_start_invocation_request).and_return(nil)
+        allow(Datadog::Utils).to receive(:send_end_invocation_request).and_return(nil)
+        allow(Datadog::Lambda::AppSec).to receive(:on_finish).and_return(nil)
+
+        listener.on_start(event: {}, request_context: ctx, cold_start: false)
+
+        active_trace = Datadog::Tracing.active_trace
+        active_trace.keep!
+        expect(active_trace).not_to receive(:to_digest)
+        expect(Datadog::Lambda.trace_context[:sample_mode]).to eq(Datadog::Trace::SAMPLE_MODE_USER_KEEP)
+
+        listener.on_end(response: { ok: true }, request_context: ctx)
+
+        expect(Datadog::Lambda.trace_context[:sample_mode]).to eq(Datadog::Trace::SAMPLE_MODE_USER_KEEP)
+      end
+
       context 'when merge_xray_traces is true' do
         let(:merge_xray_traces) { true }
 

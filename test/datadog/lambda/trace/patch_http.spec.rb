@@ -111,4 +111,47 @@ RSpec.describe Datadog::Trace::NetExtensions do
     expect(result).to eq(:sentinel)
     expect(client.captured_req).to equal(req)
   end
+
+  it 'lazily resolves sampling priority via to_digest for a new root trace' do
+    Datadog::Tracing.trace('aws.lambda') do |span|
+      active_trace = Datadog::Tracing.active_trace
+      Datadog::Trace.trace_context = Datadog::Trace.trace_context_from_span(span)
+      expect(active_trace.sampling_priority).to be_nil
+      expect(active_trace).to receive(:to_digest).and_call_original
+
+      req = Net::HTTP::Get.new(URI('https://example.com/test'))
+      client.request(req)
+
+      expect(active_trace.sampling_priority).not_to be_nil
+      expect(req[Datadog::Trace::DD_SAMPLING_PRIORITY_HEADER]).to eq(active_trace.sampling_priority.to_s)
+      expect(Datadog::Trace.trace_context[:sample_mode]).to be_nil
+    end
+  end
+
+  it 'reflects in-flight keep! decision on outgoing requests' do
+    Datadog::Tracing.trace('aws.lambda') do |span|
+      active_trace = Datadog::Tracing.active_trace
+      Datadog::Trace.trace_context = Datadog::Trace.trace_context_from_span(span).merge(
+        sample_mode: Datadog::Trace::SAMPLE_MODE_AUTO_KEEP
+      )
+      active_trace.keep!
+
+      req = Net::HTTP::Get.new(URI('https://example.com/test'))
+      client.request(req)
+
+      expect(req[Datadog::Trace::DD_SAMPLING_PRIORITY_HEADER]).to eq('2')
+    end
+  end
+
+  it 'preserves manual sample_mode and skips to_digest when active trace does not match' do
+    Datadog::Tracing.trace('unrelated.trace') do
+      active_trace = Datadog::Tracing.active_trace
+      expect(active_trace).not_to receive(:to_digest)
+
+      req = Net::HTTP::Get.new(URI('https://example.com/test'))
+      client.request(req)
+
+      expect(req[Datadog::Trace::DD_SAMPLING_PRIORITY_HEADER]).to eq('1')
+    end
+  end
 end

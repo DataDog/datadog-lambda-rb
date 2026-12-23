@@ -88,6 +88,16 @@ module Datadog
         Datadog::Utils.logger.debug("couldn't add metadata to xray #{e}")
       end
 
+      def resolve_active_sample_mode(trace_context, propagate: false, trace: nil)
+        trace ||= Datadog::Tracing.active_trace if defined?(Datadog::Tracing)
+        return nil unless matching_trace?(trace_context, trace)
+
+        priority = trace.sampling_priority
+        return priority unless priority.nil?
+
+        propagate ? trace.to_digest&.trace_sampling_priority : nil
+      end
+
       def headers?(event)
         event.is_a?(Hash) && event.key?('headers') &&
           event['headers'].is_a?(Hash)
@@ -116,6 +126,12 @@ module Datadog
           acc[name] = tracing.public_send(name)
         end
         propagator_class.new(**kwargs)
+      end
+
+      def matching_trace?(trace_context, trace)
+        return false unless trace_context.is_a?(Hash) && trace_context[:trace_id] && trace&.id
+
+        low_order_trace_id(trace.id) == trace_context[:trace_id].to_s
       end
 
       def low_order_trace_id(trace_id)
