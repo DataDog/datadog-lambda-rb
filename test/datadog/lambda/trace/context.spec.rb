@@ -215,6 +215,19 @@ describe Datadog::Trace do
         sample_mode: Datadog::Trace::SAMPLE_MODE_USER_KEEP,
         source: Datadog::Trace::SOURCE_EVENT
       )
+      expect(socket).to be_closed
+    end
+  end
+
+  context 'send_xray_daemon_data' do
+    it 'closes the socket if send raises an error' do
+      socket = UDPSocket.open
+
+      expect(UDPSocket).to receive(:open).and_return(socket)
+      expect(socket).to receive(:send).and_raise(Errno::ECONNREFUSED)
+
+      expect { Datadog::Trace.send_xray_daemon_data('{}') }.to raise_error(Errno::ECONNREFUSED)
+      expect(socket).to be_closed
     end
   end
 

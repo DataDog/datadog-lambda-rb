@@ -82,13 +82,13 @@ module Datadog
 
       def send_xray_daemon_data(data)
         xray_daemon_env = ENV[AWS_XRAY_DAEMON_ADDRESS_ENV_VAR]
-        socket = XRAY_UDP_PORT
-        address = LOCAL_HOST
-        address, socket = xray_daemon_env.split(':') unless xray_daemon_env.nil?
+        address, socket = xray_daemon_env.nil? ? [LOCAL_HOST, XRAY_UDP_PORT] : xray_daemon_env.split(':')
 
         sock = UDPSocket.open
         message = "{\"format\": \"json\", \"version\": 1}\n#{data}"
         sock.send(message, 0, address, socket)
+      ensure
+        sock&.close
       end
 
       def parse_xray_trace_context_header(header)
