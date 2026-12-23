@@ -276,6 +276,66 @@ describe Datadog::Trace do
       expect(digest.trace_sampling_priority).to eq(Datadog::Trace::SAMPLE_MODE_USER_KEEP)
     end
 
+    it 'falls back cleanly on pre-2.36 dd-trace-rb without propagation_behavior_extract' do
+      event = {
+        'headers' => {
+          'x-datadog-parent-id' => '797643193680388254',
+          'x-datadog-sampling-priority' => '2',
+          'x-datadog-trace-id' => '4110911582297405557'
+        }
+      }
+      allow(Datadog::Tracing::Contrib::HTTP).to receive(:extract)
+        .and_raise(RuntimeError, 'Please invoke Datadog.configure at least once before calling this method')
+
+      legacy_tracing = Struct.new(
+        :propagation_style,
+        :propagation_style_inject,
+        :propagation_style_extract,
+        :propagation_extract_first,
+        keyword_init: true
+      ).new(
+        propagation_style: %w[datadog],
+        propagation_style_inject: %w[datadog],
+        propagation_style_extract: %w[datadog],
+        propagation_extract_first: false
+      )
+      allow(legacy_tracing).to receive(:propagation_style).and_call_original
+      allow(Datadog.configuration).to receive(:tracing).and_return(legacy_tracing)
+
+      captured_kwargs = nil
+      legacy_propagator_class = Class.new do
+        define_method(:initialize) do |propagation_style_inject:, propagation_style_extract:,
+                                       propagation_extract_first:|
+          captured_kwargs = {
+            propagation_style_inject:,
+            propagation_style_extract:,
+            propagation_extract_first:
+          }
+        end
+
+        define_method(:extract) do |headers|
+          Datadog::Tracing::TraceDigest.new(
+            trace_id: headers['x-datadog-trace-id'].to_i,
+            span_id: headers['x-datadog-parent-id'].to_i,
+            trace_sampling_priority: headers['x-datadog-sampling-priority'].to_i
+          )
+        end
+      end
+      stub_const('Datadog::Tracing::Contrib::HTTP::Distributed::Propagation', legacy_propagator_class)
+
+      digest = Datadog::Trace.extract_trace_digest_from_event(event)
+      expect(legacy_tracing).to have_received(:propagation_style)
+      expect(digest).not_to be_nil
+      expect(digest.trace_id).to eq(4_110_911_582_297_405_557)
+      expect(digest.span_id).to eq(797_643_193_680_388_254)
+      expect(digest.trace_sampling_priority).to eq(Datadog::Trace::SAMPLE_MODE_USER_KEEP)
+      expect(captured_kwargs).to eq(
+        propagation_style_inject: %w[datadog],
+        propagation_style_extract: %w[datadog],
+        propagation_extract_first: false
+      )
+    end
+
     it 'returns nil when a header value is not a String' do
       malformed_event = { 'headers' => { 'baggage' => 123 } }
       expect(Datadog::Trace.extract_trace_digest_from_event(malformed_event)).to be_nil

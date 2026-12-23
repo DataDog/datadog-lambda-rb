@@ -102,13 +102,16 @@ module Datadog
       def build_http_propagator
         tracing = Datadog.configuration.tracing
         # Evaluate propagation_style first to match Contrib::HTTP's registration hook
-        tracing.propagation_style
-        Datadog::Tracing::Contrib::HTTP::Distributed::Propagation.new(
-          propagation_style_inject: tracing.propagation_style_inject,
-          propagation_style_extract: tracing.propagation_style_extract,
-          propagation_behavior_extract: tracing.propagation_behavior_extract,
-          propagation_extract_first: tracing.propagation_extract_first
-        )
+        tracing.propagation_style if tracing.respond_to?(:propagation_style)
+
+        propagator_class = Datadog::Tracing::Contrib::HTTP::Distributed::Propagation
+        params = propagator_class.instance_method(:initialize).parameters
+        kwargs = params.each_with_object({}) do |(type, name), acc|
+          next unless %i[key keyreq].include?(type) && tracing.respond_to?(name)
+
+          acc[name] = tracing.public_send(name)
+        end
+        propagator_class.new(**kwargs)
       end
 
       def low_order_trace_id(trace_id)
