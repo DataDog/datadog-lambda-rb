@@ -18,6 +18,7 @@ module Datadog
   # lambda events/X-Ray
   module Trace
     class << self
+      # Kept for backwards compatibility with external callers.
       def extract_trace_context(event, merge_xray_traces)
         context = read_trace_context_from_event(event)
         unless context.nil?

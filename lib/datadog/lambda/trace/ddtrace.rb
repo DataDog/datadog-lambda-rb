@@ -11,6 +11,7 @@ module Datadog
   # TraceListener tracks tracing context information
   module Trace
     class << self
+      # Kept for backwards compatibility with external callers.
       def apply_datadog_trace_context(context)
         unless context.nil?
           trace_id = context[:trace_id].to_i

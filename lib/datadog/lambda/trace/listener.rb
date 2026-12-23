@@ -76,6 +76,7 @@ module Datadog
       def start_extension_trace(event:, request_context:, options:)
         extension_digest = Datadog::Utils.send_start_invocation_request(event:, request_context:)
         trace_digest = extension_digest
+        # Extension does not report parent source; only X-Ray fallback sets _dd.parent_source.
         source = nil
         if trace_digest.nil? && @merge_xray_traces
           trace_digest, xray_context = extract_xray_fallback(options)
