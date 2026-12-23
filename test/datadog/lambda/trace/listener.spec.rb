@@ -136,6 +136,23 @@ RSpec.describe Datadog::Trace::Listener do
         )
       end
 
+      it 'clears stale trace_context before calling send_start_invocation_request' do
+        Datadog::Trace.trace_context = {
+          trace_id: '123',
+          parent_id: '456',
+          sample_mode: 1
+        }
+        observed_context = :unset
+        allow(Datadog::Utils).to receive(:send_start_invocation_request) do
+          observed_context = Datadog::Trace.trace_context
+          nil
+        end
+
+        listener.on_start(event: {}, request_context: ctx, cold_start: false)
+
+        expect(observed_context).to be_nil
+      end
+
       it 'starts a new root trace when extension returns nil and merge_xray_traces is false' do
         allow(Datadog::Utils).to receive(:send_start_invocation_request).and_return(nil)
         expect(Datadog::Trace).not_to receive(:add_trace_context_to_xray)

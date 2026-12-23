@@ -32,6 +32,7 @@ module Datadog
       end
 
       def on_start(event:, request_context:, cold_start:)
+        Datadog::Trace.trace_context = nil
         options = build_span_options(request_context:, cold_start:)
         if Datadog::Utils.extension_running?
           start_extension_trace(event:, request_context:, options:)

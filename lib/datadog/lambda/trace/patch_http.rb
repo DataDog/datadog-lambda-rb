@@ -9,6 +9,7 @@
 #
 
 require 'net/http'
+require 'datadog/core/transport/ext'
 
 module Datadog
   # Trace contains methods to help with patching Net/HTTP
@@ -30,6 +31,8 @@ module Datadog
     # NetExtensions contains patches which add tracing context to http calls
     module NetExtensions
       def request(req, body = nil, &block)
+        return super(req, body, &block) if internal_request?(req)
+
         begin
           context = Datadog::Trace.current_trace_context(
             Datadog::Trace.trace_context
@@ -46,6 +49,16 @@ module Datadog
       end
 
       private
+
+      def internal_request?(req)
+        return false unless req.respond_to?(:[])
+
+        http_ext = Datadog::Core::Transport::Ext::HTTP
+        return true if req[http_ext::HEADER_DD_INTERNAL_UNTRACED_REQUEST]
+        return true if req[http_ext::HEADER_META_TRACER_VERSION]
+
+        false
+      end
 
       def add_ctx_to_req(req, context)
         req[Datadog::Trace::DD_SAMPLING_PRIORITY_HEADER.to_sym] =

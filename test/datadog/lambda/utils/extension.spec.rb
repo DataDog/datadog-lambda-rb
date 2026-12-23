@@ -110,6 +110,38 @@ describe Datadog::Utils do
         # Call the start request with an empty event
         Datadog::Utils.send_end_invocation_request(response: nil, span_id: nil, request_context: ctx)
       end
+
+      it 'marks the request internal and keeps deleted parent_id absent through NetExtensions' do
+        saved_context = Datadog::Trace.trace_context
+        Datadog::Trace.trace_context = {
+          trace_id: '4110911582297405557',
+          parent_id: @trace.id.to_s,
+          sample_mode: 1
+        }
+
+        captured_req = nil
+        http_class = Class.new do
+          define_method(:request) do |req, _body = nil|
+            captured_req = req
+          end
+        end
+        http_class.prepend(Datadog::Trace::NetExtensions)
+        allow(Net::HTTP).to receive(:start).and_yield(http_class.new)
+
+        Datadog::Utils.send_end_invocation_request(
+          response: { ok: true },
+          span_id: @trace.id,
+          request_context: ctx
+        )
+
+        internal_header = Datadog::Core::Transport::Ext::HTTP::HEADER_DD_INTERNAL_UNTRACED_REQUEST
+        expect(captured_req).to be_a(Net::HTTP::Post)
+        expect(captured_req[internal_header]).to eq('1')
+        expect(captured_req[Datadog::Utils::DD_SPAN_ID_HEADER]).to eq(@trace.id.to_s)
+        expect(captured_req[Datadog::Utils::DD_PARENT_ID_HEADER]).to be_nil
+      ensure
+        Datadog::Trace.trace_context = saved_context
+      end
     end
 
     context 'when extension is not running' do
