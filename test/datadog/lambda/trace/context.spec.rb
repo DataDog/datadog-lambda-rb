@@ -232,6 +232,16 @@ describe Datadog::Trace do
   end
 
   context 'extract_trace_digest_from_event' do
+    let(:datadog_event) do
+      {
+        'headers' => {
+          'x-datadog-parent-id' => '797643193680388254',
+          'x-datadog-sampling-priority' => '2',
+          'x-datadog-trace-id' => '4110911582297405557'
+        }
+      }
+    end
+
     it 'preserves 128-bit trace_id, trace_origin, trace_state, and baggage on the returned TraceDigest' do
       full_trace_id_hex = '658c24f000000000390ce44db5e03875'
       event = {
@@ -272,17 +282,10 @@ describe Datadog::Trace do
     end
 
     it 'falls back to build_http_propagator when Contrib::HTTP.extract raises RuntimeError' do
-      event = {
-        'headers' => {
-          'x-datadog-parent-id' => '797643193680388254',
-          'x-datadog-sampling-priority' => '2',
-          'x-datadog-trace-id' => '4110911582297405557'
-        }
-      }
       allow(Datadog::Tracing::Contrib::HTTP).to receive(:extract)
         .and_raise(RuntimeError, 'Please invoke Datadog.configure at least once before calling this method')
 
-      digest = Datadog::Trace.extract_trace_digest_from_event(event)
+      digest = Datadog::Trace.extract_trace_digest_from_event(datadog_event)
       expect(digest).not_to be_nil
       expect(digest.trace_id).to eq(4_110_911_582_297_405_557)
       expect(digest.span_id).to eq(797_643_193_680_388_254)
@@ -290,13 +293,6 @@ describe Datadog::Trace do
     end
 
     it 'falls back cleanly on pre-2.36 dd-trace-rb without propagation_behavior_extract' do
-      event = {
-        'headers' => {
-          'x-datadog-parent-id' => '797643193680388254',
-          'x-datadog-sampling-priority' => '2',
-          'x-datadog-trace-id' => '4110911582297405557'
-        }
-      }
       allow(Datadog::Tracing::Contrib::HTTP).to receive(:extract)
         .and_raise(RuntimeError, 'Please invoke Datadog.configure at least once before calling this method')
 
@@ -336,7 +332,7 @@ describe Datadog::Trace do
       end
       stub_const('Datadog::Tracing::Contrib::HTTP::Distributed::Propagation', legacy_propagator_class)
 
-      digest = Datadog::Trace.extract_trace_digest_from_event(event)
+      digest = Datadog::Trace.extract_trace_digest_from_event(datadog_event)
       expect(legacy_tracing).to have_received(:propagation_style)
       expect(digest).not_to be_nil
       expect(digest.trace_id).to eq(4_110_911_582_297_405_557)
@@ -350,19 +346,12 @@ describe Datadog::Trace do
     end
 
     it 'does not fall back when Contrib::HTTP.extract raises an unrelated RuntimeError' do
-      event = {
-        'headers' => {
-          'x-datadog-parent-id' => '797643193680388254',
-          'x-datadog-sampling-priority' => '2',
-          'x-datadog-trace-id' => '4110911582297405557'
-        }
-      }
       allow(Datadog::Tracing::Contrib::HTTP).to receive(:extract)
         .and_raise(RuntimeError, 'unexpected extraction failure')
 
       expect(Datadog::Trace).not_to receive(:build_http_propagator)
       expect(Datadog::Utils.logger).to receive(:debug).with(include('unexpected extraction failure'))
-      expect(Datadog::Trace.extract_trace_digest_from_event(event)).to be_nil
+      expect(Datadog::Trace.extract_trace_digest_from_event(datadog_event)).to be_nil
     end
 
     it 'returns nil when a header value is not a String' do
@@ -412,21 +401,11 @@ describe Datadog::Trace do
         source: Datadog::Trace::SOURCE_EVENT
       }
     end
-    let(:expected_w3c_context) do
-      {
-        trace_id: '4110911582297405557',
-        parent_id: '797643193680388254',
-        sample_mode: Datadog::Trace::SAMPLE_MODE_AUTO_KEEP,
-        source: Datadog::Trace::SOURCE_EVENT
-      }
+    let(:expected_auto_keep_context) do
+      expected_context.merge(sample_mode: Datadog::Trace::SAMPLE_MODE_AUTO_KEEP)
     end
     let(:expected_xray_context) do
-      {
-        trace_id: '4110911582297405557',
-        parent_id: '797643193680388254',
-        sample_mode: Datadog::Trace::SAMPLE_MODE_USER_KEEP,
-        source: Datadog::Trace::SOURCE_XRAY
-      }
+      expected_context.merge(source: Datadog::Trace::SOURCE_XRAY)
     end
 
     around(:each) do |example|
@@ -477,30 +456,30 @@ describe Datadog::Trace do
       expect(Datadog::Trace.read_trace_context_from_event(event)).to be_nil
       expect(Datadog::Trace.extract_trace_context(event, false)).to be_nil
       expect(Datadog::Trace.extract_trace_context(event, true)).to eq(expected_xray_context)
-      expect(Datadog::Trace.read_trace_context_from_event(w3c_event)).to eq(expected_w3c_context)
+      expect(Datadog::Trace.read_trace_context_from_event(w3c_event)).to eq(expected_auto_keep_context)
     end
 
     it 'extracts B3 single header when configured for b3' do
       ENV['DD_TRACE_PROPAGATION_STYLE_EXTRACT'] = 'b3'
       reconfigure_propagation
-      expect(Datadog::Trace.read_trace_context_from_event(b3_event)).to eq(expected_w3c_context)
+      expect(Datadog::Trace.read_trace_context_from_event(b3_event)).to eq(expected_auto_keep_context)
     end
 
     it 'extracts B3 multi headers when configured for b3multi' do
       ENV['DD_TRACE_PROPAGATION_STYLE_EXTRACT'] = 'b3multi'
       reconfigure_propagation
-      expect(Datadog::Trace.read_trace_context_from_event(b3multi_event)).to eq(expected_w3c_context)
+      expect(Datadog::Trace.read_trace_context_from_event(b3multi_event)).to eq(expected_auto_keep_context)
     end
 
     it 'extracts both datadog and traceparent headers by default' do
       expect(Datadog::Trace.read_trace_context_from_event(event)).to eq(expected_context)
-      expect(Datadog::Trace.read_trace_context_from_event(w3c_event)).to eq(expected_w3c_context)
+      expect(Datadog::Trace.read_trace_context_from_event(w3c_event)).to eq(expected_auto_keep_context)
     end
 
     it 'honors programmatic Datadog.configure propagation_style_extract' do
       Datadog.configure { |c| c.tracing.propagation_style_extract = ['tracecontext'] }
       expect(Datadog::Trace.read_trace_context_from_event(event)).to be_nil
-      expect(Datadog::Trace.read_trace_context_from_event(w3c_event)).to eq(expected_w3c_context)
+      expect(Datadog::Trace.read_trace_context_from_event(w3c_event)).to eq(expected_auto_keep_context)
     end
   end
 

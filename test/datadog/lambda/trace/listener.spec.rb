@@ -6,7 +6,7 @@ require_relative '../../lambdacontextversion'
 
 RSpec.describe Datadog::Trace::Listener do
   subject(:listener) do
-    described_class.new(handler_name: 'h', function_name: 'f', patch_http: false, merge_xray_traces: merge_xray_traces)
+    described_class.new(handler_name: 'h', function_name: 'f', patch_http: false, merge_xray_traces:)
   end
   let(:merge_xray_traces) { false }
 
