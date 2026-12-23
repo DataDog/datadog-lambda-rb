@@ -336,6 +336,22 @@ describe Datadog::Trace do
       )
     end
 
+    it 'does not fall back when Contrib::HTTP.extract raises an unrelated RuntimeError' do
+      event = {
+        'headers' => {
+          'x-datadog-parent-id' => '797643193680388254',
+          'x-datadog-sampling-priority' => '2',
+          'x-datadog-trace-id' => '4110911582297405557'
+        }
+      }
+      allow(Datadog::Tracing::Contrib::HTTP).to receive(:extract)
+        .and_raise(RuntimeError, 'unexpected extraction failure')
+
+      expect(Datadog::Trace).not_to receive(:build_http_propagator)
+      expect(Datadog::Utils.logger).to receive(:debug).with(include('unexpected extraction failure'))
+      expect(Datadog::Trace.extract_trace_digest_from_event(event)).to be_nil
+    end
+
     it 'returns nil when a header value is not a String' do
       malformed_event = { 'headers' => { 'baggage' => 123 } }
       expect(Datadog::Trace.extract_trace_digest_from_event(malformed_event)).to be_nil

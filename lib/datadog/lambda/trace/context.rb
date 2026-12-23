@@ -97,7 +97,9 @@ module Datadog
 
       def extract_headers_digest(headers)
         Datadog::Tracing::Contrib::HTTP.extract(headers)
-      rescue RuntimeError
+      rescue RuntimeError => e
+        raise unless e.message.include?('Datadog.configure')
+
         build_http_propagator.extract(headers)
       end
 
