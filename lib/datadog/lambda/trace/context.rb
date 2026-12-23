@@ -58,7 +58,7 @@ module Datadog
       end
 
       def trace_digest_from_context(context)
-        return nil if context.nil? || !defined?(Datadog::Tracing::TraceDigest)
+        return nil if context.nil? || context[:trace_id].nil? || !defined?(Datadog::Tracing::TraceDigest)
 
         Datadog::Tracing::TraceDigest.new(
           trace_id: context[:trace_id].to_i,
@@ -120,11 +120,7 @@ module Datadog
       end
 
       def low_order_trace_id(trace_id)
-        if defined?(Datadog::Tracing::Utils::TraceId)
-          Datadog::Tracing::Utils::TraceId.to_low_order(trace_id).to_s
-        else
-          (trace_id & 0xffffffffffffffff).to_s
-        end
+        Datadog::Tracing::Utils::TraceId.to_low_order(trace_id).to_s
       end
     end
   end

@@ -306,6 +306,14 @@ describe Datadog::Trace do
     end
   end
 
+  context 'trace_digest_from_context' do
+    it 'returns nil when context is nil or missing trace_id' do
+      expect(Datadog::Trace.trace_digest_from_context(nil)).to be_nil
+      expect(Datadog::Trace.trace_digest_from_context({})).to be_nil
+      expect(Datadog::Trace.trace_digest_from_context(parent_id: '123')).to be_nil
+    end
+  end
+
   context 'propagation style configuration' do
     let(:event) do
       {
