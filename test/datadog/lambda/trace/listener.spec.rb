@@ -3,8 +3,10 @@
 require 'datadog/lambda'
 require 'datadog/lambda/trace/listener'
 require_relative '../../lambdacontextversion'
+require_relative 'propagation_helper'
 
 RSpec.describe Datadog::Trace::Listener do
+  include_context 'isolated propagation env'
   subject(:listener) do
     described_class.new(handler_name: 'h', function_name: 'f', patch_http: false, merge_xray_traces:)
   end
