@@ -69,6 +69,14 @@ describe Datadog::Utils do
         expect(digest.trace_id.to_s).not_to eq('4110911582297405557')
         expect(digest.span_id.to_s).not_to eq('797643193680388254')
       end
+
+      it 'returns nil when the HTTP request raises StandardError' do
+        expect(Net::HTTP).to receive(:post).and_raise(StandardError, 'connection refused')
+
+        result = Datadog::Utils.send_start_invocation_request(event: nil, request_context: ctx)
+
+        expect(result).to be_nil
+      end
     end
 
     context 'when extension is not running' do
