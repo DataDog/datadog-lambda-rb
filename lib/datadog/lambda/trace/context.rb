@@ -43,6 +43,8 @@ module Datadog
         nil
       end
 
+      # sample_mode may be nil: dd-trace-rb continues Datadog traces with trace and parent IDs
+      # even when x-datadog-sampling-priority is absent (previously rejected).
       def trace_context_from_digest(digest, source: nil, parent_id: nil)
         return nil if digest.nil? || digest.trace_id.nil?
 
