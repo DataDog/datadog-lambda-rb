@@ -89,11 +89,7 @@ module Datadog
           Datadog::Trace.add_trace_context_to_xray_safely(trace_context)
         # Only fall back to X-Ray when there is no event digest so baggage-only or restart digests are preserved
         elsif @merge_xray_traces && trace_digest.nil?
-          xray_digest, xray_context = extract_xray_fallback(options)
-          if xray_digest
-            trace_digest = xray_digest
-            trace_context = xray_context
-          end
+          trace_digest, trace_context = extract_xray_fallback(options)
         end
         # Forwarder mode keeps the upstream parent_id (Extension mode sets the aws.lambda span id)
         Datadog::Trace.trace_context = trace_context

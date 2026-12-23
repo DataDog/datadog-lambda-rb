@@ -245,7 +245,7 @@ describe Datadog::Trace do
       )
     end
 
-    it 'returns a TraceDigest with nil trace_id for baggage-only headers while read_trace_context_from_event returns nil' do
+    it 'returns a nil-trace_id TraceDigest for baggage-only headers while read_trace_context_from_event returns nil' do
       event = {
         'headers' => {
           'baggage' => 'userId=alice'
@@ -271,9 +271,14 @@ describe Datadog::Trace do
 
       digest = Datadog::Trace.extract_trace_digest_from_event(event)
       expect(digest).not_to be_nil
-      expect(digest.trace_id).to eq(4110911582297405557)
-      expect(digest.span_id).to eq(797643193680388254)
+      expect(digest.trace_id).to eq(4_110_911_582_297_405_557)
+      expect(digest.span_id).to eq(797_643_193_680_388_254)
       expect(digest.trace_sampling_priority).to eq(Datadog::Trace::SAMPLE_MODE_USER_KEEP)
+    end
+
+    it 'returns nil when a header value is not a String' do
+      malformed_event = { 'headers' => { 'baggage' => 123 } }
+      expect(Datadog::Trace.extract_trace_digest_from_event(malformed_event)).to be_nil
     end
   end
 
@@ -356,7 +361,7 @@ describe Datadog::Trace do
     it 'handles case-insensitivity, whitespace, and repeated none values' do
       ENV['DD_TRACE_PROPAGATION_STYLE_EXTRACT'] = ' NONE , none '
       reconfigure_propagation
-      expect(Datadog.configuration.tracing.propagation_style_extract).to eq(['none', 'none'])
+      expect(Datadog.configuration.tracing.propagation_style_extract).to eq(%w[none none])
       expect(Datadog::Trace.read_trace_context_from_event(event)).to be_nil
       expect(Datadog::Trace.extract_trace_context(event, false)).to be_nil
     end
@@ -449,12 +454,6 @@ describe Datadog::Trace do
         'parent-id' => '456',
         'trace-id' => '123'
       )
-    end
-
-    it 'returns nil from extract_trace_digest_from_event when a header value is not a String' do
-      malformed_event = { 'headers' => { 'baggage' => 123 } }
-      expect { Datadog::Trace.extract_trace_digest_from_event(malformed_event) }.not_to raise_error
-      expect(Datadog::Trace.extract_trace_digest_from_event(malformed_event)).to be_nil
     end
 
     it 'returns nil from extract_trace_context when propagation style is none and xray env var is unset' do
