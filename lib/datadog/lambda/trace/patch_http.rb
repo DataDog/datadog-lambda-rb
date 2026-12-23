@@ -31,11 +31,11 @@ module Datadog
     # NetExtensions contains patches which add tracing context to http calls
     module NetExtensions
       def request(req, body = nil, &block)
-        return super(req, body, &block) if internal_request?(req)
-
         begin
-          context = request_trace_context
-          req = add_ctx_to_req(req, context)
+          unless internal_request?(req)
+            context = request_trace_context
+            req = add_ctx_to_req(req, context)
+          end
         rescue StandardError => e
           trace = e.backtrace.join("\n ")
           Datadog::Utils.logger.debug(

@@ -112,6 +112,29 @@ RSpec.describe Datadog::Trace::NetExtensions do
     expect(client.captured_req).to equal(req)
   end
 
+  it 'rescues and logs when internal_request? raises StandardError, then delegates to super' do
+    req = Net::HTTP::Get.new(URI('https://example.com/test'))
+    allow(req).to receive(:[]).and_raise(StandardError, 'header read failed')
+    expect(Datadog::Utils.logger).to receive(:debug).with(include('header read failed'))
+
+    result = client.request(req)
+
+    expect(result).to eq(:sentinel)
+    expect(client.captured_req).to equal(req)
+  end
+
+  it 'propagates errors raised by super' do
+    failing_class = Class.new do
+      def request(_req, _body = nil)
+        raise IOError, 'network failure'
+      end
+    end
+    failing_class.prepend(described_class)
+    req = Net::HTTP::Get.new(URI('https://example.com/test'))
+
+    expect { failing_class.new.request(req) }.to raise_error(IOError, 'network failure')
+  end
+
   it 'lazily resolves sampling priority via to_digest for a new root trace' do
     Datadog::Tracing.trace('aws.lambda') do |span|
       active_trace = Datadog::Tracing.active_trace
