@@ -31,35 +31,18 @@ module Datadog
         Datadog::Trace.patch_http if patch_http
       end
 
-      # rubocop:disable Metrics/AbcSize
       def on_start(event:, request_context:, cold_start:)
-        trace_context = Datadog::Trace.extract_trace_context(event, @merge_xray_traces)
-        Datadog::Trace.trace_context = trace_context
-        Datadog::Utils.logger.debug "extracted trace context #{trace_context}"
-        options = get_option_tags(
-          request_context:,
-          cold_start:
-        )
-        context = Datadog::Trace.trace_context
-        source = context[:source] if context
-        options[:tags]['_dd.parent_source'] = source if source && source != 'ddtrace'
-        options[:resource] = 'dd-tracer-serverless-span'
-        options[:service] = 'aws.lambda'
-        options[:type] = 'serverless'
-
-        trace_digest = Datadog::Utils.send_start_invocation_request(event:, request_context:)
-        # Only continue trace from a new one if it exist, or else,
-        # it will create a new trace, which is not ideal here.
-        options[:continue_from] = trace_digest if trace_digest
-
-        @trace = Datadog::Tracing.trace('aws.lambda', **options)
-
-        Datadog::Trace.apply_datadog_trace_context(Datadog::Trace.trace_context)
+        options = build_span_options(request_context:, cold_start:)
+        if Datadog::Utils.extension_running?
+          start_extension_trace(event:, request_context:, options:)
+        else
+          start_forwarder_trace(event:, options:)
+        end
+        Datadog::Utils.logger.debug "extracted trace context #{Datadog::Trace.trace_context}"
         @response_override = Datadog::Lambda::AppSec.on_start(
-          event, trace: Datadog::Tracing.active_trace, span: @trace, cold_start: cold_start
+          event, trace: Datadog::Tracing.active_trace, span: @trace, cold_start:
         )
       end
-      # rubocop:enable Metrics/AbcSize
 
       def with_appsec(&block)
         @response_override || Datadog::Lambda::AppSec.catch_interrupt(&block)
@@ -75,6 +58,62 @@ module Datadog
       end
 
       private
+
+      def build_span_options(request_context:, cold_start:)
+        options = get_option_tags(request_context:, cold_start:)
+        options[:resource] = 'dd-tracer-serverless-span'
+        options[:service] = 'aws.lambda'
+        options[:type] = 'serverless'
+        options
+      end
+
+      def start_extension_trace(event:, request_context:, options:)
+        extension_digest = Datadog::Utils.send_start_invocation_request(event:, request_context:)
+        trace_digest = extension_digest
+        source = nil
+        if trace_digest.nil? && @merge_xray_traces
+          trace_digest, xray_context = extract_xray_fallback(options)
+          source = xray_context[:source] if xray_context
+        end
+        options[:continue_from] = trace_digest if trace_digest
+        @trace = Datadog::Tracing.trace('aws.lambda', **options)
+        send_extension_xray_metadata(extension_digest) if extension_digest
+        Datadog::Trace.trace_context = Datadog::Trace.trace_context_from_span(@trace, trace_digest:, source:)
+      end
+
+      def start_forwarder_trace(event:, options:)
+        trace_digest = Datadog::Trace.extract_trace_digest_from_event(event)
+        trace_context = Datadog::Trace.trace_context_from_digest(trace_digest, source: SOURCE_EVENT)
+        if trace_context
+          options[:tags]['_dd.parent_source'] = SOURCE_EVENT
+          Datadog::Trace.add_trace_context_to_xray_safely(trace_context)
+        # Only fall back to X-Ray when there is no event digest so baggage-only or restart digests are preserved
+        elsif @merge_xray_traces && trace_digest.nil?
+          xray_digest, xray_context = extract_xray_fallback(options)
+          if xray_digest
+            trace_digest = xray_digest
+            trace_context = xray_context
+          end
+        end
+        # Forwarder mode keeps the upstream parent_id (Extension mode sets the aws.lambda span id)
+        Datadog::Trace.trace_context = trace_context
+        options[:continue_from] = trace_digest if trace_digest
+        @trace = Datadog::Tracing.trace('aws.lambda', **options)
+      end
+
+      def extract_xray_fallback(options)
+        xray_context = Datadog::Trace.read_trace_context_from_xray
+        return [nil, nil] if xray_context.nil?
+
+        options[:tags]['_dd.parent_source'] = SOURCE_XRAY
+        [Datadog::Trace.trace_digest_from_context(xray_context), xray_context]
+      end
+
+      def send_extension_xray_metadata(extension_digest)
+        parent_id = extension_digest.span_id&.to_s || @trace&.id&.to_s
+        context = Datadog::Trace.trace_context_from_digest(extension_digest, parent_id:)
+        Datadog::Trace.add_trace_context_to_xray_safely(context)
+      end
 
       def get_option_tags(request_context:, cold_start:)
         function_arn = request_context.invoked_function_arn.to_s.downcase
