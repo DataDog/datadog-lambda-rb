@@ -107,10 +107,11 @@ module Datadog
       private
 
       def extract_headers_digest(headers)
-        if defined?(Datadog::Tracing::Contrib::Component) &&
-           !Datadog::Tracing::Contrib::HTTP.instance_variable_get(:@propagation)
-          Datadog::Tracing::Contrib::Component.configure(Datadog.configuration)
-        end
+        Datadog::Tracing::Contrib::HTTP.extract(headers)
+      rescue RuntimeError => e
+        raise unless e.message.include?('Datadog.configure')
+
+        Datadog.configure {}
         Datadog::Tracing::Contrib::HTTP.extract(headers)
       end
 

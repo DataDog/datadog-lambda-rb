@@ -69,7 +69,7 @@ module Datadog
       end
 
       def current_trace_context(trace_context)
-        trace_context = Hash[trace_context]
+        trace_context = Hash[trace_context || {}]
         begin
           # This will only succeed if the user has imported xray themselves
           entity = XRay.recorder.current_entity

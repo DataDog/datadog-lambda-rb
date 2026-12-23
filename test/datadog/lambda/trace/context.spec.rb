@@ -263,15 +263,14 @@ describe Datadog::Trace do
       expect(Datadog::Trace.read_trace_context_from_event(event)).to be_nil
     end
 
-    it 'initializes Contrib::Component once when Contrib::HTTP propagation is nil' do
+    it 'configures Datadog once when Contrib::HTTP propagation is nil' do
       Datadog::Tracing::Contrib::HTTP.instance_variable_set(:@propagation, nil)
-      allow(Datadog::Tracing::Contrib::Component).to receive(:configure).and_call_original
+      allow(Datadog).to receive(:configure).and_call_original
 
       first_digest = Datadog::Trace.extract_trace_digest_from_event(datadog_event)
       second_digest = Datadog::Trace.extract_trace_digest_from_event(datadog_event)
 
-      expect(Datadog::Tracing::Contrib::Component).to have_received(:configure)
-        .with(Datadog.configuration).once
+      expect(Datadog).to have_received(:configure).once
       [first_digest, second_digest].each do |digest|
         expect(digest).not_to be_nil
         expect(digest.trace_id).to eq(4_110_911_582_297_405_557)
@@ -284,18 +283,17 @@ describe Datadog::Trace do
       ENV['DD_TRACE_PROPAGATION_STYLE_EXTRACT'] = 'none'
       Datadog.configuration.tracing.reset!
       Datadog::Tracing::Contrib::HTTP.instance_variable_set(:@propagation, nil)
-      allow(Datadog::Tracing::Contrib::Component).to receive(:configure).and_call_original
+      allow(Datadog).to receive(:configure).and_call_original
 
       expect(Datadog::Trace.extract_trace_digest_from_event(datadog_event)).to be_nil
-      expect(Datadog::Tracing::Contrib::Component).to have_received(:configure)
-        .with(Datadog.configuration).once
+      expect(Datadog).to have_received(:configure).once
     end
 
     it 'logs and returns nil without reconfiguring when Contrib::HTTP.extract raises RuntimeError' do
       allow(Datadog::Tracing::Contrib::HTTP).to receive(:extract)
         .and_raise(RuntimeError, 'unexpected extraction failure')
 
-      expect(Datadog::Tracing::Contrib::Component).not_to receive(:configure)
+      expect(Datadog).not_to receive(:configure)
       expect(Datadog::Utils.logger).to receive(:debug).with(include('unexpected extraction failure'))
       expect(Datadog::Trace.extract_trace_digest_from_event(datadog_event)).to be_nil
     end
@@ -448,6 +446,10 @@ describe Datadog::Trace do
 
     it 'returns nil from parse_xray_trace_context_header(nil)' do
       expect(Datadog::Trace.parse_xray_trace_context_header(nil)).to be_nil
+    end
+
+    it 'returns an empty hash from current_trace_context(nil)' do
+      expect(Datadog::Trace.current_trace_context(nil)).to eq({})
     end
 
     it 'returns nil from read_trace_context_from_xray when env var is unset or incomplete' do

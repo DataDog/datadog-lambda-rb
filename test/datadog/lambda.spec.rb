@@ -108,6 +108,32 @@ describe Datadog::Lambda do
       )
     end
 
+    it 'returns an empty hash when Datadog::Trace.trace_context is nil' do
+      saved_context = Datadog::Trace.trace_context
+      Datadog::Trace.trace_context = nil
+      expect(Datadog::Lambda.trace_context).to eq({})
+    ensure
+      Datadog::Trace.trace_context = saved_context
+    end
+
+    it 'resolves sample_mode via to_digest during an active undecided root trace' do
+      saved_context = Datadog::Trace.trace_context
+      Datadog::Tracing.trace('aws.lambda') do |span|
+        active_trace = Datadog::Tracing.active_trace
+        Datadog::Trace.trace_context = Datadog::Trace.trace_context_from_span(span)
+        expect(active_trace.sampling_priority).to be_nil
+        expect(active_trace).to receive(:to_digest).and_call_original
+
+        result = Datadog::Lambda.trace_context
+
+        expect(active_trace.sampling_priority).not_to be_nil
+        expect(result[:sample_mode]).to eq(active_trace.sampling_priority)
+        expect(Datadog::Trace.trace_context[:sample_mode]).to be_nil
+      end
+    ensure
+      Datadog::Trace.trace_context = saved_context
+    end
+
     it 'correctly reads the DD_TRACE_MANAGED_SERVICES env var' do
       allow(ENV).to receive(:[]).with('DD_TRACE_MANAGED_SERVICES').and_return('true')
       expect(Datadog::Lambda.trace_managed_services?).to eq(true)

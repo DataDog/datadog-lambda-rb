@@ -98,10 +98,10 @@ module Datadog
         elsif @merge_xray_traces && trace_digest.nil?
           trace_digest, trace_context = extract_xray_fallback(options)
         end
-        # Forwarder mode keeps the upstream parent_id (Extension mode sets the aws.lambda span id)
-        Datadog::Trace.trace_context = trace_context
         options[:continue_from] = trace_digest if trace_digest
         @trace = Datadog::Tracing.trace('aws.lambda', **options)
+        # Forwarder mode keeps the upstream parent_id when extracted, otherwise falls back to the aws.lambda span
+        Datadog::Trace.trace_context = trace_context || Datadog::Trace.trace_context_from_span(@trace, trace_digest:)
       end
 
       def extract_xray_fallback(options)

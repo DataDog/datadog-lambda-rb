@@ -91,10 +91,14 @@ module Datadog
     end
     # rubocop:enable Metrics/CyclomaticComplexity
 
-    # Gets the current tracing context
+    # Gets the current tracing context.
+    # Extension mode reports the aws.lambda span ID as parent_id and omits
+    # :source unless X-Ray fallback was used. Forwarder mode reports the
+    # upstream parent_id (with :source) when extracted, and falls back to the
+    # aws.lambda span ID when no upstream trace ID was extracted.
     def self.trace_context
-      context = Hash[Datadog::Trace.trace_context]
-      sample_mode = Datadog::Trace.resolve_active_sample_mode(context, propagate: false)
+      context = Hash[Datadog::Trace.trace_context || {}]
+      sample_mode = Datadog::Trace.resolve_active_sample_mode(context, propagate: true)
       context[:sample_mode] = sample_mode unless sample_mode.nil?
       context
     end
