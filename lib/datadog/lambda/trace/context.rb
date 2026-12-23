@@ -106,26 +106,11 @@ module Datadog
       private
 
       def extract_headers_digest(headers)
-        Datadog::Tracing::Contrib::HTTP.extract(headers)
-      rescue RuntimeError => e
-        raise unless e.message.include?('Datadog.configure')
-
-        build_http_propagator.extract(headers)
-      end
-
-      def build_http_propagator
-        tracing = Datadog.configuration.tracing
-        # Evaluate propagation_style first to match Contrib::HTTP's registration hook
-        tracing.propagation_style if tracing.respond_to?(:propagation_style)
-
-        propagator_class = Datadog::Tracing::Contrib::HTTP::Distributed::Propagation
-        params = propagator_class.instance_method(:initialize).parameters
-        kwargs = params.each_with_object({}) do |(type, name), acc|
-          next unless %i[key keyreq].include?(type) && tracing.respond_to?(name)
-
-          acc[name] = tracing.public_send(name)
+        if defined?(Datadog::Tracing::Contrib::Component) &&
+           !Datadog::Tracing::Contrib::HTTP.instance_variable_get(:@propagation)
+          Datadog::Tracing::Contrib::Component.configure(Datadog.configuration)
         end
-        propagator_class.new(**kwargs)
+        Datadog::Tracing::Contrib::HTTP.extract(headers)
       end
 
       def matching_trace?(trace_context, trace)

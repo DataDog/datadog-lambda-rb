@@ -263,75 +263,39 @@ describe Datadog::Trace do
       expect(Datadog::Trace.read_trace_context_from_event(event)).to be_nil
     end
 
-    it 'falls back to build_http_propagator when Contrib::HTTP.extract raises RuntimeError' do
-      allow(Datadog::Tracing::Contrib::HTTP).to receive(:extract)
-        .and_raise(RuntimeError, 'Please invoke Datadog.configure at least once before calling this method')
+    it 'initializes Contrib::Component once when Contrib::HTTP propagation is nil' do
+      Datadog::Tracing::Contrib::HTTP.instance_variable_set(:@propagation, nil)
+      allow(Datadog::Tracing::Contrib::Component).to receive(:configure).and_call_original
 
-      digest = Datadog::Trace.extract_trace_digest_from_event(datadog_event)
-      expect(digest).not_to be_nil
-      expect(digest.trace_id).to eq(4_110_911_582_297_405_557)
-      expect(digest.span_id).to eq(797_643_193_680_388_254)
-      expect(digest.trace_sampling_priority).to eq(Datadog::Trace::SAMPLE_MODE_USER_KEEP)
-    end
+      first_digest = Datadog::Trace.extract_trace_digest_from_event(datadog_event)
+      second_digest = Datadog::Trace.extract_trace_digest_from_event(datadog_event)
 
-    it 'falls back cleanly on pre-2.36 dd-trace-rb without propagation_behavior_extract' do
-      allow(Datadog::Tracing::Contrib::HTTP).to receive(:extract)
-        .and_raise(RuntimeError, 'Please invoke Datadog.configure at least once before calling this method')
-
-      legacy_tracing = Struct.new(
-        :propagation_style,
-        :propagation_style_inject,
-        :propagation_style_extract,
-        :propagation_extract_first,
-        keyword_init: true
-      ).new(
-        propagation_style: %w[datadog],
-        propagation_style_inject: %w[datadog],
-        propagation_style_extract: %w[datadog],
-        propagation_extract_first: false
-      )
-      allow(legacy_tracing).to receive(:propagation_style).and_call_original
-      allow(Datadog.configuration).to receive(:tracing).and_return(legacy_tracing)
-
-      captured_kwargs = nil
-      legacy_propagator_class = Class.new do
-        define_method(:initialize) do |propagation_style_inject:, propagation_style_extract:,
-                                       propagation_extract_first:|
-          captured_kwargs = {
-            propagation_style_inject:,
-            propagation_style_extract:,
-            propagation_extract_first:
-          }
-        end
-
-        define_method(:extract) do |headers|
-          Datadog::Tracing::TraceDigest.new(
-            trace_id: headers['x-datadog-trace-id'].to_i,
-            span_id: headers['x-datadog-parent-id'].to_i,
-            trace_sampling_priority: headers['x-datadog-sampling-priority'].to_i
-          )
-        end
+      expect(Datadog::Tracing::Contrib::Component).to have_received(:configure)
+        .with(Datadog.configuration).once
+      [first_digest, second_digest].each do |digest|
+        expect(digest).not_to be_nil
+        expect(digest.trace_id).to eq(4_110_911_582_297_405_557)
+        expect(digest.span_id).to eq(797_643_193_680_388_254)
+        expect(digest.trace_sampling_priority).to eq(Datadog::Trace::SAMPLE_MODE_USER_KEEP)
       end
-      stub_const('Datadog::Tracing::Contrib::HTTP::Distributed::Propagation', legacy_propagator_class)
-
-      digest = Datadog::Trace.extract_trace_digest_from_event(datadog_event)
-      expect(legacy_tracing).to have_received(:propagation_style)
-      expect(digest).not_to be_nil
-      expect(digest.trace_id).to eq(4_110_911_582_297_405_557)
-      expect(digest.span_id).to eq(797_643_193_680_388_254)
-      expect(digest.trace_sampling_priority).to eq(Datadog::Trace::SAMPLE_MODE_USER_KEEP)
-      expect(captured_kwargs).to eq(
-        propagation_style_inject: %w[datadog],
-        propagation_style_extract: %w[datadog],
-        propagation_extract_first: false
-      )
     end
 
-    it 'does not fall back when Contrib::HTTP.extract raises an unrelated RuntimeError' do
+    it 'respects DD_TRACE_PROPAGATION_STYLE_EXTRACT=none when initializing unconfigured propagation' do
+      ENV['DD_TRACE_PROPAGATION_STYLE_EXTRACT'] = 'none'
+      Datadog.configuration.tracing.reset!
+      Datadog::Tracing::Contrib::HTTP.instance_variable_set(:@propagation, nil)
+      allow(Datadog::Tracing::Contrib::Component).to receive(:configure).and_call_original
+
+      expect(Datadog::Trace.extract_trace_digest_from_event(datadog_event)).to be_nil
+      expect(Datadog::Tracing::Contrib::Component).to have_received(:configure)
+        .with(Datadog.configuration).once
+    end
+
+    it 'logs and returns nil without reconfiguring when Contrib::HTTP.extract raises RuntimeError' do
       allow(Datadog::Tracing::Contrib::HTTP).to receive(:extract)
         .and_raise(RuntimeError, 'unexpected extraction failure')
 
-      expect(Datadog::Trace).not_to receive(:build_http_propagator)
+      expect(Datadog::Tracing::Contrib::Component).not_to receive(:configure)
       expect(Datadog::Utils.logger).to receive(:debug).with(include('unexpected extraction failure'))
       expect(Datadog::Trace.extract_trace_digest_from_event(datadog_event)).to be_nil
     end
