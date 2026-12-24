@@ -9,6 +9,7 @@
 #
 
 require 'net/http'
+require 'datadog/core/transport/ext'
 
 module Datadog
   # Trace contains methods to help with patching Net/HTTP
@@ -31,11 +32,13 @@ module Datadog
     module NetExtensions
       def request(req, body = nil, &block)
         begin
-          context = Datadog::Trace.current_trace_context(
-            Datadog::Trace.trace_context
-          )
-
-          req = add_ctx_to_req(req, context)
+          unless internal_request?(req)
+            context = Datadog::Trace.apply_active_sample_mode!(
+              Datadog::Trace.current_trace_context(Datadog::Trace.trace_context),
+              propagate: true
+            )
+            req = add_ctx_to_req(req, context)
+          end
         rescue StandardError => e
           trace = e.backtrace.join("\n ")
           Datadog::Utils.logger.debug(
@@ -46,6 +49,16 @@ module Datadog
       end
 
       private
+
+      def internal_request?(req)
+        return false unless req.respond_to?(:[])
+
+        http_ext = Datadog::Core::Transport::Ext::HTTP
+        return true if req[http_ext::HEADER_DD_INTERNAL_UNTRACED_REQUEST]
+        return true if req[http_ext::HEADER_META_TRACER_VERSION]
+
+        false
+      end
 
       def add_ctx_to_req(req, context)
         req[Datadog::Trace::DD_SAMPLING_PRIORITY_HEADER.to_sym] =

@@ -55,6 +55,7 @@ module Datadog
       PROPAGATOR.extract(response)
     rescue StandardError => e
       Datadog::Utils.logger.debug "failed on start invocation request to extension: #{e}"
+      nil
     end
 
     # rubocop:disable Metrics/AbcSize

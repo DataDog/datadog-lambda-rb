@@ -9,6 +9,7 @@
 #
 
 require 'datadog/lambda/trace/constants'
+require 'datadog/lambda/trace/ddtrace'
 require 'datadog/lambda/trace/xray'
 require 'datadog/lambda/utils/logger'
 
@@ -17,14 +18,11 @@ module Datadog
   # lambda events/X-Ray
   module Trace
     class << self
+      # Kept for backwards compatibility with external callers.
       def extract_trace_context(event, merge_xray_traces)
         context = read_trace_context_from_event(event)
         unless context.nil?
-          begin
-            add_trace_context_to_xray(context)
-          rescue StandardError => e
-            Datadog::Utils.logger.debug("couldn't add metadata to xray #{e}")
-          end
+          add_trace_context_to_xray_safely(context)
           return context
         end
         return nil unless merge_xray_traces
@@ -33,18 +31,72 @@ module Datadog
       end
 
       def read_trace_context_from_event(event)
-        return nil unless headers?(event)
+        trace_context_from_digest(extract_trace_digest_from_event(event), source: SOURCE_EVENT)
+      end
 
-        headers = event['headers'].transform_keys(&:downcase)
+      def extract_trace_digest_from_event(event)
+        return nil unless headers?(event) && defined?(Datadog::Tracing::Contrib::HTTP)
 
-        return nil unless trace_headers_present?(headers)
+        headers = event['headers'].transform_keys { |key| key.to_s.downcase }
+        extract_headers_digest(headers)
+      rescue StandardError => e
+        Datadog::Utils.logger.debug("couldn't extract trace context from event #{e}")
+        nil
+      end
 
-        {
-          trace_id: headers[DD_TRACE_ID_HEADER],
-          parent_id: headers[DD_PARENT_ID_HEADER],
-          sample_mode: headers[DD_SAMPLING_PRIORITY_HEADER].to_i,
-          source: SOURCE_EVENT
+      # sample_mode may be nil: dd-trace-rb continues Datadog traces with trace and parent IDs
+      # even when x-datadog-sampling-priority is absent (previously rejected).
+      def trace_context_from_digest(digest, source: nil, parent_id: nil)
+        return nil if digest.nil? || digest.trace_id.nil?
+
+        context = {
+          trace_id: low_order_trace_id(digest.trace_id),
+          parent_id: parent_id || digest.span_id&.to_s,
+          sample_mode: digest.trace_sampling_priority
         }
+        context[:source] = source unless source.nil?
+        context
+      end
+
+      def trace_digest_from_context(context)
+        return nil if context.nil? || context[:trace_id].nil? || !defined?(Datadog::Tracing::TraceDigest)
+
+        Datadog::Tracing::TraceDigest.new(
+          trace_id: context[:trace_id].to_i,
+          span_id: context[:parent_id]&.to_i,
+          trace_sampling_priority: context[:sample_mode]
+        )
+      end
+
+      def trace_context_from_span(span, trace_digest: nil, source: nil)
+        return nil if span.nil?
+
+        active_trace = Datadog::Tracing.active_trace
+        context = {
+          trace_id: low_order_trace_id(span.trace_id),
+          parent_id: span.id.to_s,
+          sample_mode: active_trace&.sampling_priority || trace_digest&.trace_sampling_priority
+        }
+        context[:source] = source unless source.nil?
+        context
+      end
+
+      def add_trace_context_to_xray_safely(context)
+        return if context.nil?
+
+        add_trace_context_to_xray(context)
+      rescue StandardError => e
+        Datadog::Utils.logger.debug("couldn't add metadata to xray #{e}")
+      end
+
+      def apply_active_sample_mode!(trace_context, propagate: false, trace: nil)
+        trace ||= active_trace
+        return trace_context unless matching_trace?(trace_context, trace)
+
+        sample_mode = trace.sampling_priority
+        sample_mode = trace.to_digest&.trace_sampling_priority if sample_mode.nil? && propagate
+        trace_context[:sample_mode] = sample_mode unless sample_mode.nil?
+        trace_context
       end
 
       def headers?(event)
@@ -52,16 +104,29 @@ module Datadog
           event['headers'].is_a?(Hash)
       end
 
-      def trace_headers_present?(headers)
-        expected = [
-          DD_TRACE_ID_HEADER,
-          DD_PARENT_ID_HEADER,
-          DD_SAMPLING_PRIORITY_HEADER
-        ]
-        expected.each do |key|
-          return false unless headers.key?(key) && headers[key].is_a?(String)
-        end
-        true
+      private
+
+      def extract_headers_digest(headers)
+        Datadog::Tracing::Contrib::HTTP.extract(headers)
+      rescue RuntimeError => e
+        raise unless e.message.include?('Datadog.configure')
+
+        Datadog.configure {}
+        Datadog::Tracing::Contrib::HTTP.extract(headers)
+      end
+
+      def active_trace
+        Datadog::Tracing.active_trace if defined?(Datadog::Tracing)
+      end
+
+      def matching_trace?(trace_context, trace)
+        return false unless trace_context.is_a?(Hash) && trace_context[:trace_id] && trace&.id
+
+        low_order_trace_id(trace.id) == trace_context[:trace_id].to_s
+      end
+
+      def low_order_trace_id(trace_id)
+        Datadog::Tracing::Utils::TraceId.to_low_order(trace_id).to_s
       end
     end
   end

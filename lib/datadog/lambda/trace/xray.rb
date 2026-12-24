@@ -20,7 +20,8 @@ module Datadog
     class << self
       def read_trace_context_from_xray
         header = ENV[XRAY_ENV_VAR]
-        segment = parse_xray_trace_context_header(header)
+        return nil unless (segment = parse_xray_trace_context_header(header))
+
         trace_id = convert_to_apm_trace_id(segment[:xray_trace_id])
         parent_id = convert_to_apm_parent_id(segment[:xray_parent_id])
         sample_mode = convert_to_sample_mode(segment[:xray_sample_mode])
@@ -38,14 +39,14 @@ module Datadog
       end
 
       def add_trace_context_to_xray(context)
-        data = generate_xray_metadata_subsegment(context)
+        return unless (data = generate_xray_metadata_subsegment(context))
+
         send_xray_daemon_data(data)
         Datadog::Utils.logger.debug("sent metadata to xray #{data}")
       end
 
       def generate_xray_metadata_subsegment(context)
-        header = ENV[XRAY_ENV_VAR]
-        segment = parse_xray_trace_context_header(header)
+        return nil unless (segment = parse_xray_trace_context_header(ENV[XRAY_ENV_VAR]))
 
         {
           "id": SecureRandom.hex(8),
@@ -59,16 +60,16 @@ module Datadog
             "datadog": {
               "trace": {
                 "parent-id": context[:parent_id],
-                "sampling-priority": context[:sample_mode].to_s,
+                "sampling-priority": context[:sample_mode]&.to_s,
                 "trace-id": context[:trace_id]
-              }
+              }.compact
             }
           }
         }.to_json
       end
 
       def current_trace_context(trace_context)
-        trace_context = Hash[trace_context]
+        trace_context = trace_context&.dup || {}
         begin
           # This will only succeed if the user has imported xray themselves
           entity = XRay.recorder.current_entity
@@ -81,19 +82,20 @@ module Datadog
 
       def send_xray_daemon_data(data)
         xray_daemon_env = ENV[AWS_XRAY_DAEMON_ADDRESS_ENV_VAR]
-        socket = XRAY_UDP_PORT
-        address = LOCAL_HOST
-        address, socket = xray_daemon_env.split(':') unless xray_daemon_env.nil?
+        address, socket = xray_daemon_env.nil? ? [LOCAL_HOST, XRAY_UDP_PORT] : xray_daemon_env.split(':')
 
         sock = UDPSocket.open
         message = "{\"format\": \"json\", \"version\": 1}\n#{data}"
         sock.send(message, 0, address, socket)
+      ensure
+        sock&.close
       end
 
       def parse_xray_trace_context_header(header)
-        Datadog::Utils.logger.debug("Reading trace context from env #{header}")
-        trace_id, parent_id, sampled = header.split(';')
-                                             .map { |v| parse_assignment(v) }
+        Datadog::Utils.logger.debug { "Reading trace context from env #{header}" }
+        return nil if header.nil?
+
+        trace_id, parent_id, sampled = header.split(';').map { |v| parse_assignment(v) }
 
         return nil if trace_id.nil? || parent_id.nil? || sampled.nil?
 
