@@ -39,7 +39,7 @@ module Datadog
         else
           start_forwarder_trace(event:, options:)
         end
-        Datadog::Utils.logger.debug "extracted trace context #{Datadog::Trace.trace_context}"
+        Datadog::Utils.logger.debug { "extracted trace context #{Datadog::Trace.trace_context}" }
         @response_override = Datadog::Lambda::AppSec.on_start(
           event, trace: Datadog::Tracing.active_trace, span: @trace, cold_start:
         )
@@ -59,8 +59,7 @@ module Datadog
         @trace&.finish
         return unless active_trace
 
-        sample_mode = Datadog::Trace.resolve_active_sample_mode(Datadog::Trace.trace_context, trace: active_trace)
-        Datadog::Trace.trace_context[:sample_mode] = sample_mode unless sample_mode.nil?
+        Datadog::Trace.apply_active_sample_mode!(Datadog::Trace.trace_context, trace: active_trace)
       end
 
       private

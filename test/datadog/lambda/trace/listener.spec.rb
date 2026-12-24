@@ -6,7 +6,7 @@ require_relative '../../lambdacontextversion'
 require_relative 'propagation_helper'
 
 RSpec.describe Datadog::Trace::Listener do
-  include_context 'isolated propagation env'
+  include_context 'isolated propagation env', :all
   subject(:listener) do
     described_class.new(handler_name: 'h', function_name: 'f', patch_http: false, merge_xray_traces:)
   end
@@ -168,59 +168,55 @@ RSpec.describe Datadog::Trace::Listener do
         expect(Datadog::Lambda.trace_context[:parent_id]).to eq(span.id.to_s)
       end
 
-      it 'defers sampling on start and refreshes trace_context after on_end finishes the trace' do
-        allow(Datadog::Utils).to receive(:send_start_invocation_request).and_return(nil)
-        allow(Datadog::Utils).to receive(:send_end_invocation_request).and_return(nil)
-        allow(Datadog::Lambda::AppSec).to receive(:on_finish).and_return(nil)
+      context 'when resolving sampling priority' do
+        before do
+          allow(Datadog::Utils).to receive(:send_start_invocation_request).and_return(nil)
+          allow(Datadog::Utils).to receive(:send_end_invocation_request).and_return(nil)
+          allow(Datadog::Lambda::AppSec).to receive(:on_finish).and_return(nil)
+        end
 
-        listener.on_start(event: {}, request_context: ctx, cold_start: false)
+        it 'defers sampling on start and refreshes trace_context after on_end finishes the trace' do
+          listener.on_start(event: {}, request_context: ctx, cold_start: false)
 
-        active_trace = Datadog::Tracing.active_trace
-        expect(active_trace.sampling_priority).to be_nil
-        expect(Datadog::Trace.trace_context[:sample_mode]).to be_nil
+          active_trace = Datadog::Tracing.active_trace
+          expect(active_trace.sampling_priority).to be_nil
+          expect(Datadog::Trace.trace_context[:sample_mode]).to be_nil
 
-        listener.on_end(response: { ok: true }, request_context: ctx)
+          listener.on_end(response: { ok: true }, request_context: ctx)
 
-        expect(active_trace.sampling_priority).not_to be_nil
-        expect(Datadog::Trace.trace_context[:sample_mode]).to eq(active_trace.sampling_priority)
-        expect(Datadog::Lambda.trace_context[:sample_mode]).to eq(active_trace.sampling_priority)
-      end
+          expect(active_trace.sampling_priority).not_to be_nil
+          expect(Datadog::Trace.trace_context[:sample_mode]).to eq(active_trace.sampling_priority)
+          expect(Datadog::Lambda.trace_context[:sample_mode]).to eq(active_trace.sampling_priority)
+        end
 
-      it 'resolves sample_mode via to_digest when trace_context is called during an undecided root trace' do
-        allow(Datadog::Utils).to receive(:send_start_invocation_request).and_return(nil)
-        allow(Datadog::Utils).to receive(:send_end_invocation_request).and_return(nil)
-        allow(Datadog::Lambda::AppSec).to receive(:on_finish).and_return(nil)
+        it 'resolves sample_mode via to_digest when trace_context is called during an undecided root trace' do
+          listener.on_start(event: {}, request_context: ctx, cold_start: false)
 
-        listener.on_start(event: {}, request_context: ctx, cold_start: false)
+          active_trace = Datadog::Tracing.active_trace
+          expect(active_trace.sampling_priority).to be_nil
+          expect(active_trace).to receive(:to_digest).and_call_original
 
-        active_trace = Datadog::Tracing.active_trace
-        expect(active_trace.sampling_priority).to be_nil
-        expect(active_trace).to receive(:to_digest).and_call_original
+          result = Datadog::Lambda.trace_context
 
-        result = Datadog::Lambda.trace_context
+          expect(active_trace.sampling_priority).not_to be_nil
+          expect(result[:sample_mode]).to eq(active_trace.sampling_priority)
+          expect(Datadog::Trace.trace_context[:sample_mode]).to be_nil
 
-        expect(active_trace.sampling_priority).not_to be_nil
-        expect(result[:sample_mode]).to eq(active_trace.sampling_priority)
-        expect(Datadog::Trace.trace_context[:sample_mode]).to be_nil
+          listener.on_end(response: { ok: true }, request_context: ctx)
+        end
 
-        listener.on_end(response: { ok: true }, request_context: ctx)
-      end
+        it 'exposes live keep! decision without calling to_digest and keeps it after on_end' do
+          listener.on_start(event: {}, request_context: ctx, cold_start: false)
 
-      it 'exposes live keep! decision without calling to_digest and keeps it after on_end' do
-        allow(Datadog::Utils).to receive(:send_start_invocation_request).and_return(nil)
-        allow(Datadog::Utils).to receive(:send_end_invocation_request).and_return(nil)
-        allow(Datadog::Lambda::AppSec).to receive(:on_finish).and_return(nil)
+          active_trace = Datadog::Tracing.active_trace
+          active_trace.keep!
+          expect(active_trace).not_to receive(:to_digest)
+          expect(Datadog::Lambda.trace_context[:sample_mode]).to eq(Datadog::Trace::SAMPLE_MODE_USER_KEEP)
 
-        listener.on_start(event: {}, request_context: ctx, cold_start: false)
+          listener.on_end(response: { ok: true }, request_context: ctx)
 
-        active_trace = Datadog::Tracing.active_trace
-        active_trace.keep!
-        expect(active_trace).not_to receive(:to_digest)
-        expect(Datadog::Lambda.trace_context[:sample_mode]).to eq(Datadog::Trace::SAMPLE_MODE_USER_KEEP)
-
-        listener.on_end(response: { ok: true }, request_context: ctx)
-
-        expect(Datadog::Lambda.trace_context[:sample_mode]).to eq(Datadog::Trace::SAMPLE_MODE_USER_KEEP)
+          expect(Datadog::Lambda.trace_context[:sample_mode]).to eq(Datadog::Trace::SAMPLE_MODE_USER_KEEP)
+        end
       end
 
       context 'when merge_xray_traces is true' do
@@ -330,13 +326,13 @@ RSpec.describe Datadog::Trace::Listener do
           parent_id: span.id.to_s,
           sample_mode: nil
         )
-        expect(Datadog::Trace.trace_context).not_to have_key(:source)
 
         context = Datadog::Lambda.trace_context
-        expect(context[:trace_id]).to eq(expected_trace_id)
-        expect(context[:parent_id]).to eq(span.id.to_s)
-        expect(context[:sample_mode]).to eq(active_trace.sampling_priority)
-        expect(context).not_to have_key(:source)
+        expect(context).to eq(
+          trace_id: expected_trace_id,
+          parent_id: span.id.to_s,
+          sample_mode: active_trace.sampling_priority
+        )
 
         listener.on_end(response: { ok: true }, request_context: ctx)
 
@@ -382,13 +378,13 @@ RSpec.describe Datadog::Trace::Listener do
             parent_id: span.id.to_s,
             sample_mode: nil
           )
-          expect(Datadog::Trace.trace_context).not_to have_key(:source)
 
           context = Datadog::Lambda.trace_context
-          expect(context[:trace_id]).to eq(expected_trace_id)
-          expect(context[:parent_id]).to eq(span.id.to_s)
-          expect(context[:sample_mode]).to eq(active_trace.sampling_priority)
-          expect(context).not_to have_key(:source)
+          expect(context).to eq(
+            trace_id: expected_trace_id,
+            parent_id: span.id.to_s,
+            sample_mode: active_trace.sampling_priority
+          )
         end
       end
     end

@@ -97,10 +97,8 @@ module Datadog
     # upstream parent_id (with :source) when extracted, and falls back to the
     # aws.lambda span ID when no upstream trace ID was extracted.
     def self.trace_context
-      context = Hash[Datadog::Trace.trace_context || {}]
-      sample_mode = Datadog::Trace.resolve_active_sample_mode(context, propagate: true)
-      context[:sample_mode] = sample_mode unless sample_mode.nil?
-      context
+      context = Datadog::Trace.trace_context&.dup || {}
+      Datadog::Trace.apply_active_sample_mode!(context, propagate: true)
     end
 
     # Send a custom distribution metric

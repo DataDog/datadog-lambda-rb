@@ -14,6 +14,16 @@ require_relative 'propagation_helper'
 describe Datadog::Trace do
   include_context 'isolated propagation env'
 
+  let(:datadog_event) do
+    {
+      'headers' => {
+        'x-datadog-parent-id' => '797643193680388254',
+        'x-datadog-sampling-priority' => '2',
+        'x-datadog-trace-id' => '4110911582297405557'
+      }
+    }
+  end
+
   context 'read_trace_context_from_event' do
     it 'can read well formed event with headers' do
       event = {
@@ -214,16 +224,6 @@ describe Datadog::Trace do
   end
 
   context 'extract_trace_digest_from_event' do
-    let(:datadog_event) do
-      {
-        'headers' => {
-          'x-datadog-parent-id' => '797643193680388254',
-          'x-datadog-sampling-priority' => '2',
-          'x-datadog-trace-id' => '4110911582297405557'
-        }
-      }
-    end
-
     it 'preserves 128-bit trace_id, trace_origin, trace_state, and baggage on the returned TraceDigest' do
       full_trace_id_hex = '658c24f000000000390ce44db5e03875'
       event = {
@@ -313,15 +313,6 @@ describe Datadog::Trace do
   end
 
   context 'propagation style configuration' do
-    let(:event) do
-      {
-        'headers' => {
-          'x-datadog-parent-id' => '797643193680388254',
-          'x-datadog-sampling-priority' => '2',
-          'x-datadog-trace-id' => '4110911582297405557'
-        }
-      }
-    end
     let(:w3c_event) do
       {
         'headers' => {
@@ -373,41 +364,41 @@ describe Datadog::Trace do
       ENV['DD_TRACE_PROPAGATION_STYLE_EXTRACT'] = 'none'
       reconfigure_propagation
       expect(UDPSocket).not_to receive(:open)
-      expect(Datadog::Trace.read_trace_context_from_event(event)).to be_nil
-      expect(Datadog::Trace.extract_trace_context(event, false)).to be_nil
-      expect(Datadog::Trace.extract_trace_context(event, true)).to eq(expected_xray_context)
+      expect(Datadog::Trace.read_trace_context_from_event(datadog_event)).to be_nil
+      expect(Datadog::Trace.extract_trace_context(datadog_event, false)).to be_nil
+      expect(Datadog::Trace.extract_trace_context(datadog_event, true)).to eq(expected_xray_context)
     end
 
     it 'handles case-insensitivity, whitespace, and repeated none values' do
       ENV['DD_TRACE_PROPAGATION_STYLE_EXTRACT'] = ' NONE , none '
       reconfigure_propagation
       expect(Datadog.configuration.tracing.propagation_style_extract).to eq(%w[none none])
-      expect(Datadog::Trace.read_trace_context_from_event(event)).to be_nil
-      expect(Datadog::Trace.extract_trace_context(event, false)).to be_nil
+      expect(Datadog::Trace.read_trace_context_from_event(datadog_event)).to be_nil
+      expect(Datadog::Trace.extract_trace_context(datadog_event, false)).to be_nil
     end
 
     it 'disables event extraction when DD_TRACE_PROPAGATION_STYLE=none' do
       ENV['DD_TRACE_PROPAGATION_STYLE'] = 'none'
       reconfigure_propagation
       expect(UDPSocket).not_to receive(:open)
-      expect(Datadog::Trace.read_trace_context_from_event(event)).to be_nil
-      expect(Datadog::Trace.extract_trace_context(event, false)).to be_nil
-      expect(Datadog::Trace.extract_trace_context(event, true)).to eq(expected_xray_context)
+      expect(Datadog::Trace.read_trace_context_from_event(datadog_event)).to be_nil
+      expect(Datadog::Trace.extract_trace_context(datadog_event, false)).to be_nil
+      expect(Datadog::Trace.extract_trace_context(datadog_event, true)).to eq(expected_xray_context)
     end
 
     it 'still extracts datadog headers when combined with none' do
       ENV['DD_TRACE_PROPAGATION_STYLE_EXTRACT'] = 'datadog,none'
       reconfigure_propagation
-      expect(Datadog::Trace.read_trace_context_from_event(event)).to eq(expected_context)
+      expect(Datadog::Trace.read_trace_context_from_event(datadog_event)).to eq(expected_context)
     end
 
     it 'skips datadog headers and extracts traceparent when configured for tracecontext' do
       ENV['DD_TRACE_PROPAGATION_STYLE_EXTRACT'] = 'tracecontext'
       reconfigure_propagation
       expect(UDPSocket).not_to receive(:open)
-      expect(Datadog::Trace.read_trace_context_from_event(event)).to be_nil
-      expect(Datadog::Trace.extract_trace_context(event, false)).to be_nil
-      expect(Datadog::Trace.extract_trace_context(event, true)).to eq(expected_xray_context)
+      expect(Datadog::Trace.read_trace_context_from_event(datadog_event)).to be_nil
+      expect(Datadog::Trace.extract_trace_context(datadog_event, false)).to be_nil
+      expect(Datadog::Trace.extract_trace_context(datadog_event, true)).to eq(expected_xray_context)
       expect(Datadog::Trace.read_trace_context_from_event(w3c_event)).to eq(expected_auto_keep_context)
     end
 
@@ -424,13 +415,13 @@ describe Datadog::Trace do
     end
 
     it 'extracts both datadog and traceparent headers by default' do
-      expect(Datadog::Trace.read_trace_context_from_event(event)).to eq(expected_context)
+      expect(Datadog::Trace.read_trace_context_from_event(datadog_event)).to eq(expected_context)
       expect(Datadog::Trace.read_trace_context_from_event(w3c_event)).to eq(expected_auto_keep_context)
     end
 
     it 'honors programmatic Datadog.configure propagation_style_extract' do
       Datadog.configure { |c| c.tracing.propagation_style_extract = ['tracecontext'] }
-      expect(Datadog::Trace.read_trace_context_from_event(event)).to be_nil
+      expect(Datadog::Trace.read_trace_context_from_event(datadog_event)).to be_nil
       expect(Datadog::Trace.read_trace_context_from_event(w3c_event)).to eq(expected_auto_keep_context)
     end
   end
@@ -483,14 +474,7 @@ describe Datadog::Trace do
     it 'returns nil from extract_trace_context when propagation style is none and xray env var is unset' do
       ENV['DD_TRACE_PROPAGATION_STYLE_EXTRACT'] = 'none'
       reconfigure_propagation
-      event = {
-        'headers' => {
-          'x-datadog-parent-id' => '797643193680388254',
-          'x-datadog-sampling-priority' => '2',
-          'x-datadog-trace-id' => '4110911582297405557'
-        }
-      }
-      expect(Datadog::Trace.extract_trace_context(event, true)).to be_nil
+      expect(Datadog::Trace.extract_trace_context(datadog_event, true)).to be_nil
     end
   end
 

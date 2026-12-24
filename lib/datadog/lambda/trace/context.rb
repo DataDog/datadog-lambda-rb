@@ -89,14 +89,14 @@ module Datadog
         Datadog::Utils.logger.debug("couldn't add metadata to xray #{e}")
       end
 
-      def resolve_active_sample_mode(trace_context, propagate: false, trace: nil)
-        trace ||= Datadog::Tracing.active_trace if defined?(Datadog::Tracing)
-        return nil unless matching_trace?(trace_context, trace)
+      def apply_active_sample_mode!(trace_context, propagate: false, trace: nil)
+        trace ||= active_trace
+        return trace_context unless matching_trace?(trace_context, trace)
 
-        priority = trace.sampling_priority
-        return priority unless priority.nil?
-
-        propagate ? trace.to_digest&.trace_sampling_priority : nil
+        sample_mode = trace.sampling_priority
+        sample_mode = trace.to_digest&.trace_sampling_priority if sample_mode.nil? && propagate
+        trace_context[:sample_mode] = sample_mode unless sample_mode.nil?
+        trace_context
       end
 
       def headers?(event)
@@ -113,6 +113,10 @@ module Datadog
 
         Datadog.configure {}
         Datadog::Tracing::Contrib::HTTP.extract(headers)
+      end
+
+      def active_trace
+        Datadog::Tracing.active_trace if defined?(Datadog::Tracing)
       end
 
       def matching_trace?(trace_context, trace)

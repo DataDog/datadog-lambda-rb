@@ -69,7 +69,7 @@ module Datadog
       end
 
       def current_trace_context(trace_context)
-        trace_context = Hash[trace_context || {}]
+        trace_context = trace_context&.dup || {}
         begin
           # This will only succeed if the user has imported xray themselves
           entity = XRay.recorder.current_entity
@@ -92,7 +92,7 @@ module Datadog
       end
 
       def parse_xray_trace_context_header(header)
-        Datadog::Utils.logger.debug("Reading trace context from env #{header}")
+        Datadog::Utils.logger.debug { "Reading trace context from env #{header}" }
         return nil if header.nil?
 
         trace_id, parent_id, sampled = header.split(';').map { |v| parse_assignment(v) }
